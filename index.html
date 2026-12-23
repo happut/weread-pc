@@ -714,6 +714,112 @@
     .upd-notes-body { margin-top: 6px; max-height: 180px; overflow: auto; white-space: pre-wrap; padding: 8px 10px; border: 1px solid var(--bar-border); border-radius: 6px; background: var(--bg-btn); font-size: 12px; color: var(--text-mid); line-height: 1.6; }
     .upd-actions { margin-top: 10px; display: flex; gap: 8px; }
 
+    /* ===== 发现 / 我的笔记 覆盖层 ===== */
+    #discover, #notes {
+      position: fixed; top: 0; left: var(--side-w); right: 0; bottom: 0; z-index: 10;
+      display: none; overflow-y: auto; background: var(--bg-page); padding: 18px 22px 40px;
+    }
+    body.reader-mode #discover, body.reader-mode #notes { top: 52px; }
+    #discover.show, #notes.show { display: block; }
+    .page-wrap { max-width: 760px; }
+    .page-top { display: flex; align-items: flex-end; gap: 12px; margin-bottom: 14px; }
+    .page-top-m { flex: 1; min-width: 0; }
+    .page-title { font-size: 20px; font-weight: 700; }
+    .page-sub { font-size: 12px; color: var(--text-dim); margin-top: 4px; }
+    .page-actions { display: flex; gap: 8px; align-items: center; }
+    .page-notice { font-size: 12px; color: var(--text-mid); background: var(--bg-card); border: 1px solid var(--soft); border-radius: 8px; padding: 8px 12px; margin-bottom: 12px; }
+    .note-foot { display: flex; justify-content: center; padding: 8px 0 12px; }
+    .note-end { font-size: 12px; color: var(--text-dim); }
+
+    /* 统计看板新增：年度读完书单 */
+    .yb-head { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
+    .yb-year { height: 28px; padding: 0 8px; border: 1px solid var(--bar-border); border-radius: 6px; background: var(--bg-card); color: var(--text); font-size: 12px; font-family: inherit; }
+    .yb-sum { font-size: 12px; color: var(--text-dim); }
+    .yb-row { cursor: pointer; }
+    .yb-row:hover .t { color: var(--accent); }
+
+    /* 详情侧栏新增：统计档案 / 热门划线 / 相似 */
+    .dt-sub-v { display: block; font-size: 11px; color: var(--text-dim); margin-top: 1px; }
+    .dt-hint { font-size: 12px; color: var(--text-dim); margin: 8px 0 6px; }
+    .dt-bars { display: flex; align-items: flex-end; gap: 2px; height: 64px; padding: 6px 0 0; }
+    .dt-bar { flex: 1; height: 100%; display: flex; align-items: flex-end; }
+    .dt-bar > i { display: block; width: 100%; background: var(--accent); border-radius: 2px 2px 0 0; opacity: .85; }
+    .dt-bar.zero > i { background: var(--soft); opacity: 1; }
+    .dt-bars-range { display: flex; justify-content: space-between; font-size: 11px; color: var(--text-dim); margin-top: 4px; }
+    .hm-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+    .hm-chip { height: 24px; padding: 0 10px; border-radius: 12px; border: 1px solid var(--bar-border); background: var(--bg-card); color: var(--text-dim); font-size: 11.5px; }
+    .hm-chip.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+    .hm-group { margin-bottom: 14px; }
+    .hm-item { padding: 8px 10px; border-radius: 8px; background: var(--bg-page); margin-bottom: 6px; }
+    .hm-text { font-size: 13px; line-height: 1.65; color: var(--text); }
+    .hm-count { font-size: 11px; color: var(--text-dim); margin-top: 4px; }
+    .sim-row { display: flex; gap: 10px; align-items: center; padding: 6px; border-radius: 8px; cursor: pointer; }
+    .sim-row:hover { background: var(--hover); }
+    .sim-row img { width: 38px; height: 52px; border-radius: 4px; object-fit: cover; background: var(--bg-ph); flex: none; }
+    .sim-row .m { min-width: 0; }
+    .sim-row .ti { font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .sim-row .au { font-size: 12px; color: var(--text-dim); margin-top: 2px; }
+    .dt-more { width: 100%; margin-top: 6px; }
+
+    /* 我的笔记 */
+    .notes-back { flex: none; align-self: center; }
+    .note-list { display: flex; flex-direction: column; gap: 6px; }
+    .note-row, .note-book {
+      display: flex; align-items: center; gap: 12px; padding: 10px 12px;
+      background: var(--bg-card); border: 1px solid var(--soft); border-radius: 10px;
+    }
+    .note-row { cursor: pointer; }
+    .note-row:hover { border-color: var(--bar-border); background: var(--hover); }
+    .note-book { margin-bottom: 14px; }
+    .note-cover { width: 38px; height: 52px; border-radius: 4px; object-fit: cover; background: var(--bg-ph); flex: none; }
+    .note-m { flex: 1; min-width: 0; }
+    .note-ti { font-size: 14px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .note-au { font-size: 12px; color: var(--text-dim); margin-top: 2px; }
+    .note-cnt { font-size: 11.5px; color: var(--text-dim); margin-top: 4px; }
+    .note-hint { font-size: 11px; color: var(--text-dim); margin-top: 2px; }
+    .note-prog { flex: none; font-size: 12px; color: var(--text-dim); font-variant-numeric: tabular-nums; }
+    .note-sec { background: var(--bg-card); border: 1px solid var(--soft); border-radius: 12px; padding: 14px 16px; margin-bottom: 12px; }
+    .nt-mark { padding: 6px 0 10px; border-bottom: 1px dashed var(--soft); }
+    .nt-mark:last-child { border-bottom: none; padding-bottom: 2px; }
+    .nt-quote { font-size: 13px; line-height: 1.7; color: var(--text); padding-left: 10px; border-left: 3px solid var(--accent-soft); }
+    .nt-date { font-size: 11px; color: var(--text-dim); margin-top: 4px; padding-left: 10px; }
+    .nt-thought { margin: 6px 0 0 10px; padding: 6px 10px; background: var(--bg-page); border-radius: 6px; }
+    .nt-content { font-size: 12.5px; line-height: 1.65; color: var(--text-mid); white-space: pre-wrap; }
+    .nt-meta { display: flex; gap: 8px; align-items: center; font-size: 11px; color: var(--text-dim); margin-top: 4px; }
+    .nt-stars { color: #f0a020; }
+
+    /* 发现 */
+    .dc-search-card { padding: 12px 14px; }
+    .dc-search { display: flex; gap: 8px; align-items: center; }
+    .dc-search-input {
+      flex: 1; min-width: 0; height: 32px; padding: 0 10px; font-size: 13px; font-family: inherit;
+      border: 1px solid var(--bar-border); border-radius: 8px; background: var(--bg-page); color: var(--text);
+    }
+    .dc-scope {
+      height: 32px; padding: 0 6px; font-size: 12px; font-family: inherit;
+      border: 1px solid var(--bar-border); border-radius: 8px; background: var(--bg-page); color: var(--text);
+    }
+    .dc-sec-h { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 12px; }
+    .dc-sec-h .stat-h { margin-bottom: 0; flex: 1; }
+    .dc-mini { height: 26px; padding: 0 10px; font-size: 11.5px; }
+    .dc-row { display: flex; gap: 12px; padding: 10px 6px; border-radius: 8px; cursor: pointer; border-bottom: 1px solid var(--soft); }
+    .dc-row:last-child { border-bottom: none; }
+    .dc-row:hover { background: var(--hover); }
+    .dc-cover { width: 44px; height: 60px; border-radius: 4px; object-fit: cover; background: var(--bg-ph); flex: none; }
+    .dc-m { flex: 1; min-width: 0; }
+    .dc-ti { display: flex; align-items: center; gap: 6px; }
+    .dc-title { font-size: 14px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .dc-tag { flex: none; font-size: 10px; padding: 1px 6px; border-radius: 8px; background: var(--bg-btn); color: var(--text-dim); }
+    .dc-au { font-size: 12px; color: var(--text-dim); margin-top: 2px; }
+    .dc-meta { font-size: 11.5px; color: var(--text-dim); margin-top: 4px; }
+    .dc-intro {
+      font-size: 12px; color: var(--text-mid); line-height: 1.6; margin-top: 6px;
+      display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+    }
+    .dc-friends { font-size: 11.5px; color: var(--accent); margin-top: 4px; }
+    .dc-empty { font-size: 12.5px; color: var(--text-dim); text-align: center; padding: 18px 0; }
+    .dc-empty button { margin-top: 10px; }
+
     /* ===== 首次气泡引导 ===== */
     .bubble { position: fixed; z-index: 25; background: #2c2f36; color: #fff; font-size: 12px; padding: 8px 12px; border-radius: 8px; box-shadow: 0 4px 16px rgba(0,0,0,.2); max-width: 240px; }
   </style>
@@ -792,6 +898,8 @@
     </div>
     <nav class="side-nav">
       <button id="navShelf" class="active" title="书架"><span class="nav-ico">📚</span><span class="nav-label">书架</span></button>
+      <button id="navDiscover" title="发现"><span class="nav-ico">🧭</span><span class="nav-label">发现</span></button>
+      <button id="navNotes" title="我的笔记"><span class="nav-ico">📝</span><span class="nav-label">笔记</span></button>
       <button id="navStats" title="我的 · 阅读统计"><span class="nav-ico">👤</span><span class="nav-label">我的</span></button>
       <button id="settingsBtn" title="设置"><span class="nav-ico">⚙</span><span class="nav-label">设置</span></button>
     </nav>
@@ -833,6 +941,8 @@
     <div class="loading-text">正在翻开…</div>
   </div>
   <div id="stats"></div>
+  <div id="discover"></div>
+  <div id="notes"></div>
   <div id="detail"></div>
   <div id="floatTurn">
     <button id="floatPrevBtn" title="上一页（⌘+←）">
@@ -849,8 +959,12 @@
   <script src="weread-auth.js"></script>
   <script src="stats-data.js"></script>
   <script src="book-detail-data.js"></script>
+  <script src="notes-data.js"></script>
+  <script src="discover-data.js"></script>
   <script src="stats-view.js"></script>
   <script src="detail-view.js"></script>
+  <script src="notes-view.js"></script>
+  <script src="discover-view.js"></script>
   <script src="settings-view.js"></script>
   <script src="renderer.js"></script>
 </body>

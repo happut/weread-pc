@@ -98,6 +98,77 @@
     return c;
   }
 
+  // ②b 读过/读完/字数/笔记：随维度（shareInfo）
+  function renderShare(vm) {
+    const s = vm.share;
+    if (!s) return null;
+    const label = (vm.metric && vm.metric.label) || '';
+    const c = card(label + '读过与读完');
+    const row = el('div', 'dur-row');
+    const slot = (big, unit, small) => {
+      const box = el('div', 'dur');
+      const head = el('div');
+      head.appendChild(el('b', null, String(big)));
+      if (unit) head.appendChild(el('span', null, unit));
+      box.appendChild(head);
+      box.appendChild(el('small', null, small));
+      return box;
+    };
+    row.appendChild(slot(s.readCount, '本', '读过'));
+    row.appendChild(slot(s.finishCount, '本', '读完'));
+    row.appendChild(slot(s.wordText, '', '阅读字数'));
+    row.appendChild(slot(s.notesCount, '条', '笔记'));
+    c.appendChild(row);
+    if (s.finishWordText && s.finishWordCount) {
+      c.appendChild(el('div', 'stat-sub', '读完字数 ' + s.finishWordText));
+    }
+    return c;
+  }
+
+  // ②c 年度读完书单：year 下拉切换 + 书单列表（点击→详情）
+  function renderYearBooks(vm, h) {
+    const years = vm.yearBookYears || [];
+    if (!years.length) return null;
+    const yb = vm.yearBooks || { year: years[0], loading: true, books: [] };
+    const c = card('年度读完书单');
+    const head = el('div', 'yb-head');
+    const sel = el('select', 'yb-year');
+    for (const y of years) {
+      const o = el('option', null, y + ' 年');
+      o.value = String(y);
+      if (Number(y) === Number(yb.year)) o.selected = true;
+      sel.appendChild(o);
+    }
+    sel.addEventListener('change', () => h.onYearChange && h.onYearChange(Number(sel.value)));
+    head.appendChild(sel);
+    if (yb && !yb.loading && !yb.error) {
+      head.appendChild(el('span', 'yb-sum', '读完 ' + (yb.total || 0) + ' 本' + (yb.wordText && yb.wordText !== '0' ? ' · ' + yb.wordText : '')));
+    }
+    c.appendChild(head);
+    if (!yb || yb.loading) { c.appendChild(el('div', 'stat-empty', '加载中…')); return c; }
+    if (yb.error) {
+      const box = el('div', 'stat-empty', '加载失败：' + yb.error);
+      const retry = el('button', 'primary', '重试');
+      retry.addEventListener('click', () => h.onYearChange && h.onYearChange(Number(yb.year)));
+      box.appendChild(retry);
+      c.appendChild(box);
+      return c;
+    }
+    if (!(yb.books || []).length) { c.appendChild(el('div', 'stat-empty', '该年暂无读完记录')); return c; }
+    for (const b of yb.books) {
+      const row = el('div', 'top-row yb-row');
+      if (b.cover) { const img = el('img'); img.src = b.cover; img.alt = b.title; row.appendChild(img); }
+      row.appendChild(el('div', 't', b.title || '未知书名'));
+      if (b.author) row.appendChild(el('div', 'h', b.author));
+      if (h.onOpenBook && b.bookId) { row.style.cursor = 'pointer'; row.addEventListener('click', () => h.onOpenBook(b.bookId)); }
+      c.appendChild(row);
+    }
+    if (yb.total > yb.books.length) {
+      c.appendChild(el('div', 'stat-sub', '共读完 ' + yb.total + ' 本，列出 ' + yb.books.length + ' 本'));
+    }
+    return c;
+  }
+
   // ③ 阅读偏好
   function renderPreference(vm) {
     const c = card('阅读偏好');
@@ -172,14 +243,18 @@
     }
     container.appendChild(renderTabs(vm, h));
     container.appendChild(renderMetric(vm));
+    const shareEl = renderShare(vm);
+    if (shareEl) container.appendChild(shareEl);
     container.appendChild(renderHeat(vm));
     container.appendChild(renderBars(vm));
     container.appendChild(renderPreference(vm));
     container.appendChild(renderTopBooks(vm, h.onOpenBook));
     container.appendChild(renderStreak(vm));
+    const yearEl = renderYearBooks(vm, h);
+    if (yearEl) container.appendChild(yearEl);
   }
 
-  const api = { el, render, renderTabs, renderMetric, renderHeat, renderBars, renderPreference, renderTopBooks, renderStreak };
+  const api = { el, render, renderTabs, renderMetric, renderShare, renderHeat, renderBars, renderPreference, renderTopBooks, renderStreak, renderYearBooks };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.StatsView = api;
 })(typeof window !== 'undefined' ? window : globalThis);

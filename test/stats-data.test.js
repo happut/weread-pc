@@ -238,3 +238,56 @@ test('buildSideReadTime: 未连接返回 null；今日无数据计 0', () => {
   assert.strictEqual(rt.weekText, '0m');
   assert.strictEqual(rt.monthText, '0m');
 });
+
+test('fmtWords: 万/亿/小值', () => {
+  assert.strictEqual(S.fmtWords(0), '0');
+  assert.strictEqual(S.fmtWords(800), '800字');
+  assert.strictEqual(S.fmtWords(276048), '27.6万字');
+  assert.strictEqual(S.fmtWords(10000), '1万字');
+  assert.strictEqual(S.fmtWords(123456789), '1.2亿字');
+});
+
+test('buildShare: null → null；读过/读完/字数/笔记数', () => {
+  assert.strictEqual(S.buildShare(null), null);
+  const s = S.buildShare({ hadReadingCount: 12, finishReadingCount: 3, readingWordCount: 276048, finishReadingWordCount: 90000, notesCount: 56 });
+  assert.strictEqual(s.readCount, 12);
+  assert.strictEqual(s.finishCount, 3);
+  assert.strictEqual(s.wordText, '27.6万字');
+  assert.strictEqual(s.finishWordText, '9万字');
+  assert.strictEqual(s.notesCount, 56);
+});
+
+test('buildYearBooksVM: 按 finishReadingBookIds 去重、缺失书信息留空', () => {
+  const vm = S.buildYearBooksVM(
+    { finishReadingCount: 3, hadReadingCount: 15, finishReadingWordCount: 500000, finishReadingBookIds: ['b1', 'b2', 'b1', 'b3'] },
+    { b1: { title: '书一', author: '甲', cover: 'c1' }, b2: { title: '书二', author: '乙', cover: 'c2' } },
+    2026
+  );
+  assert.strictEqual(vm.year, 2026);
+  assert.strictEqual(vm.total, 3);
+  assert.strictEqual(vm.readCount, 15);
+  assert.strictEqual(vm.wordText, '50万字');
+  assert.strictEqual(vm.books.length, 3);
+  assert.strictEqual(vm.books[0].title, '书一');
+  assert.strictEqual(vm.books[2].bookId, 'b3');
+  assert.strictEqual(vm.books[2].title, '');
+  const empty = S.buildYearBooksVM(null, null, 2025);
+  assert.strictEqual(empty.total, 0);
+  assert.deepStrictEqual(empty.books, []);
+});
+
+test('buildStatsViewModel: shareByDim 随维度切换，缺失周期为 null', () => {
+  const b = Object.assign({}, bundle, {
+    share: { week: { hadReadingCount: 1, readingWordCount: 12000 }, month: { hadReadingCount: 4, finishReadingCount: 1, readingWordCount: 80000 }, year: null }
+  });
+  const s = S.buildStatsViewModel(b, null, 2026);
+  assert.strictEqual(s.dim, 'month');
+  assert.strictEqual(s.share.readCount, 4);
+  assert.strictEqual(s.share.finishCount, 1);
+  assert.strictEqual(s.share.wordText, '8万字');
+  const w = S.withDim(s, 'week');
+  assert.strictEqual(w.share.readCount, 1);
+  assert.strictEqual(w.share.wordText, '1.2万字');
+  const y = S.withDim(s, 'year');
+  assert.strictEqual(y.share, null);
+});

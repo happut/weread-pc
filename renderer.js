@@ -14,9 +14,13 @@ const statusEl = document.getElementById('status');
 const shelfEl = document.getElementById('shelf');
 const loadingEl = document.getElementById('loading');
 const navShelfBtn = document.getElementById('navShelf');
+const navDiscoverBtn = document.getElementById('navDiscover');
+const navNotesBtn = document.getElementById('navNotes');
 const navStatsBtn = document.getElementById('navStats');
 const settingsBtn = document.getElementById('settingsBtn');
 const statsEl = document.getElementById('stats');
+const discoverEl = document.getElementById('discover');
+const notesEl = document.getElementById('notes');
 const detailEl = document.getElementById('detail');
 const settingsEl = document.getElementById('settings');
 const floatTurnEl = document.getElementById('floatTurn');
@@ -28,7 +32,7 @@ let shelfBooted = false;    // 首次取数是否已发起
 let currentVM = null;       // 当前视图模型
 let pendingOpen = false;    // 正在打开某本书：等 reader 正文就绪再撤 loading
 let pendingOpenBookId = null;
-let libTab = 'shelf';       // 'shelf' | 'stats'，仅 mode==='shelf' 时有意义
+let libTab = 'shelf';       // 'shelf' | 'discover' | 'notes' | 'stats'，仅 mode==='shelf' 时有意义
 let bubbleEl = null;      // 首次引导气泡节点
 
 // ---- 多 book webview 保活：切换书不重载 ----
@@ -538,6 +542,8 @@ function closeOpenBook(bookId) {
 
 function setNavActive(which) {
   navShelfBtn.classList.toggle('active', which === 'shelf');
+  navDiscoverBtn.classList.toggle('active', which === 'discover');
+  navNotesBtn.classList.toggle('active', which === 'notes');
   navStatsBtn.classList.toggle('active', which === 'stats');
 }
 
@@ -550,6 +556,8 @@ function showShelf() {
   authGuideVisible = false;
   shelfEl.classList.add('show');
   statsEl.classList.remove('show');
+  discoverEl.classList.remove('show');
+  notesEl.classList.remove('show');
   setNavActive('shelf');
   // 书架在 display:none 时可能已绘制虚拟网格（clientWidth=0 → 单元格 0 宽），
   // 显示后必须重排，否则「全部藏书」只剩竖条碎字（假残影）
@@ -560,16 +568,50 @@ function showStats() {
   setReaderMode(false);
   setFloatTurn(false);
   showOnlyBookWebview(null);
+  if (authGuideEl) authGuideEl.classList.remove('show');
+  authGuideVisible = false;
   shelfEl.classList.remove('show');
+  discoverEl.classList.remove('show');
+  notesEl.classList.remove('show');
   statsEl.classList.add('show');
   setNavActive('stats');
   loadStats();
+}
+function showDiscover() {
+  mode = 'shelf'; libTab = 'discover';
+  setReaderMode(false);
+  setFloatTurn(false);
+  showOnlyBookWebview(null);
+  if (authGuideEl) authGuideEl.classList.remove('show');
+  authGuideVisible = false;
+  shelfEl.classList.remove('show');
+  statsEl.classList.remove('show');
+  notesEl.classList.remove('show');
+  discoverEl.classList.add('show');
+  setNavActive('discover');
+  enterDiscover();
+}
+function showNotes() {
+  mode = 'shelf'; libTab = 'notes';
+  setReaderMode(false);
+  setFloatTurn(false);
+  showOnlyBookWebview(null);
+  if (authGuideEl) authGuideEl.classList.remove('show');
+  authGuideVisible = false;
+  shelfEl.classList.remove('show');
+  statsEl.classList.remove('show');
+  discoverEl.classList.remove('show');
+  notesEl.classList.add('show');
+  setNavActive('notes');
+  enterNotes();
 }
 function hideShelf() {          // 进阅读：主区改显示 webview
   mode = 'reader';
   setReaderMode(true);
   shelfEl.classList.remove('show');
   statsEl.classList.remove('show');
+  discoverEl.classList.remove('show');
+  notesEl.classList.remove('show');
   setFloatTurn(true);
 }
 
@@ -733,6 +775,88 @@ async function refreshShelf() {
 // 统计看板取数：缓存秒开 → 后台刷新 → 派生视图模型 → 渲染 → 写缓存
 let statsCurDim = 'month';
 let statsVm = null;
+
+// ---- 年度读完书单（/readdata/detail mode=annually + baseTime，按年缓存）----
+const YEAR_BOOK_MIN = 2018;   // 官方阅读档案从 2018 年起
+const yearBooksCache = {};    // year -> 已构建的 yb VM
+let yearBooksYear = null;
+let yearBooksLoading = false;
+let yearBooksError = '';
+let yearBooksSeq = 0;
+function statsYearList() {
+  const cur = new Date().getFullYear();
+  const out = [];
+  for (let y = cur; y >= YEAR_BOOK_MIN; y--) out.push(y);
+  return out;
+}
+function shelfBooksById() {
+  const map = {};
+  if (currentVM && Array.isArray(currentVM.allBooks)) {
+    for (const b of currentVM.allBooks) if (b && b.bookId) map[String(b.bookId)] = b;
+  }
+  return map;
+}
+function currentYearBooksVM() {
+  const years = statsYearList();
+  const y = yearBooksYear || years[0];
+  if (yearBooksLoading && yearBooksYear === y) return { year: y, loading: true, books: [] };
+  if (yearBooksError && yearBooksYear === y) return { year: y, loading: false, error: yearBooksError, books: [] };
+  const cached = yearBooksCache[y];
+  if (cached) return Object.assign({ loading: false, error: '' }, cached);
+  return { year: y, loading: true, books: [] };
+}
+function renderStatsView() {
+  if (!statsVm) return;
+  const vm = Object.assign({}, statsVm, { yearBookYears: statsYearList(), yearBooks: currentYearBooksVM() });
+  window.StatsView.render(statsEl, vm, statsHandlers());
+}
+async function ensureYearBooks(year, force) {
+  const y = Number(year) || new Date().getFullYear();
+  if (!force && yearBooksLoading && yearBooksYear === y) { renderStatsView(); return; }
+  yearBooksYear = y;
+  if (!force && yearBooksCache[y]) { yearBooksError = ''; renderStatsView(); return; }
+  const seq = ++yearBooksSeq;
+  yearBooksLoading = true;
+  yearBooksError = '';
+  renderStatsView();
+  let r = null;
+  try { r = await window.wereadPC.fetchYearBooks(y); } catch (_) { r = null; }
+  if (seq !== yearBooksSeq) return;
+  if (!r || !r.ok) {
+    yearBooksLoading = false;
+    yearBooksError = (r && r.message) || (r && r.reason === 'no-key' ? '未配置 API Key' : '网络异常');
+    renderStatsView();
+    return;
+  }
+  const share = r.share || {};
+  const ids = Array.isArray(share.finishReadingBookIds) ? share.finishReadingBookIds.map(String) : [];
+  const infos = {};
+  const missing = [];
+  const queued = {};
+  const shelfMap = shelfBooksById();
+  for (const id of ids) {
+    if (!id || queued[id]) continue;
+    queued[id] = true;
+    const b = shelfMap[id];
+    if (b) infos[id] = { title: b.title || '', author: b.author || '', cover: b.cover || '' };
+    else missing.push(id);
+  }
+  if (missing.length) {
+    let bi = null;
+    try { bi = await window.wereadPC.fetchBookInfos(missing); } catch (_) { bi = null; }
+    if (seq !== yearBooksSeq) return;
+    const map = (bi && bi.ok && bi.infos) || {};
+    for (const id of Object.keys(map)) {
+      const info = map[id] || {};
+      infos[id] = { title: info.title || '', author: info.author || '', cover: info.cover || '' };
+    }
+  }
+  yearBooksCache[y] = window.StatsData.buildYearBooksVM(share, infos, y);
+  yearBooksLoading = false;
+  yearBooksError = '';
+  renderStatsView();
+}
+
 function statsHandlers() {
   return {
     onSettings: () => openSettings(),
@@ -742,27 +866,31 @@ function statsHandlers() {
       statsCurDim = d;
       if (!statsVm) return;
       statsVm = window.StatsData.withDim(statsVm, d);
-      window.StatsView.render(statsEl, statsVm, statsHandlers());
-    }
+      renderStatsView();
+    },
+    onYearChange: (y) => { ensureYearBooks(y, false); }
   };
 }
 async function loadStats() {
-  const handlers = statsHandlers();
   let cached = null;
   try { cached = await window.wereadPC.readStatsCache(); } catch (_) { cached = null; }
   if (cached) {
     statsVm = window.StatsData.withDim(cached, statsCurDim);
-    window.StatsView.render(statsEl, statsVm, handlers);
+    renderStatsView();
     paintSideReadTime(statsVm);
+    ensureYearBooks(yearBooksYear || new Date().getFullYear(), false);
+  } else {
+    statsVm = window.StatsData.buildStatsViewModel({ ok: false }, currentVM, new Date().getFullYear(), statsCurDim);
+    renderStatsView();
   }
-  else window.StatsView.render(statsEl, window.StatsData.buildStatsViewModel({ ok: false }, currentVM, new Date().getFullYear(), statsCurDim), handlers);
   let bundle = null;
   try { bundle = await window.wereadPC.fetchStats(); } catch (_) { bundle = null; }
   const year = new Date().getFullYear();
   statsVm = window.StatsData.buildStatsViewModel(bundle || { ok: false }, currentVM, year, statsCurDim);
-  window.StatsView.render(statsEl, statsVm, handlers);
+  renderStatsView();
   paintSideReadTime(statsVm);
   if (bundle && bundle.ok) { try { await window.wereadPC.writeStatsCache(statsVm); } catch (_) {} }
+  ensureYearBooks(yearBooksYear || year, false);
 }
 
 // ---- 侧栏阅读时长（今日/本周/本月）：复用统计缓存，间隔到期才拉网络；⟳ 手动强制刷新 ----
@@ -832,7 +960,7 @@ function paintSideIdentity(vm) {
   if (id.avatar) idAvatarEl.src = id.avatar;
   idPillEl.hidden = !id.deepV;
   idPillEl.textContent = id.deepVTitle || '资深会员';
-  sideIdEl.title = id.name + (id.deepV ? ' · ' + (id.deepVTitle || '资深会员') : '');
+  sideIdEl.title = id.name + (id.deepV ? ' · ' + (id.deepVTitle || '资深会员') : '') + (id.signature ? '\n' + id.signature : '');
 }
 // 微信头像走 thirdwx.qlogo.cn，取不到时退回昵称首字
 if (idAvatarEl) idAvatarEl.addEventListener('error', () => {
@@ -855,21 +983,58 @@ async function refreshSideIdentity(force) {
 // ---- 详情侧栏 ----
 const DETAIL_TTL = 7 * 24 * 3600 * 1000;   // 7 天
 let currentDetailBookId = null;   // 当前详情侧栏对应的 bookId，用于异步竞态守卫
-function detailHandlers(vm, tab) {
-  return { onClose: closeDetail, onRead: () => openBook(vm), initialTab: tab };
+let currentDetailVm = null;       // 当前详情视图模型（Tab 切换/章节筛选/相似加载后重渲染）
+let currentDetailReadVM = null;   // 点「开始阅读」用的书架 book VM
+let currentDetailTab = 'overview';
+let detailHotChapter = 0;
+let detailHotLoading = false;
+let detailHotSeq = 0;
+let detailSimilar = { status: 'idle', error: '', books: [], hasMore: false, loadingMore: false, lastIdx: 0, sessionId: '' };
+let detailSimilarSeq = 0;
+
+function resetDetailTransient() {
+  detailHotChapter = 0;
+  detailHotLoading = false;
+  detailHotSeq++;
+  detailSimilar = { status: 'idle', error: '', books: [], hasMore: false, loadingMore: false, lastIdx: 0, sessionId: '' };
+  detailSimilarSeq++;
 }
-// vm = 书架 book VM（含 bookId/title/cover/deepLink/readerUrl）；tab: 'stats'|'reviews'|undefined
+function detailViewVM() {
+  if (!currentDetailVm) return {};
+  return Object.assign({}, currentDetailVm, { similar: detailSimilar });
+}
+function detailHandlers() {
+  return {
+    onClose: closeDetail,
+    onRead: () => { if (currentDetailReadVM) openBook(currentDetailReadVM); },
+    initialTab: currentDetailTab,
+    onTab: (key) => {
+      currentDetailTab = key;
+      if (key === 'similar' && detailSimilar.status === 'idle') loadDetailSimilar(false);
+    },
+    onHotChapter: (uid) => selectHotMarksChapter(uid),
+    onLoadSimilarMore: (retry) => loadDetailSimilar(!!retry),
+    onOpenSimilarBook: (bookId) => openDetailById(bookId)
+  };
+}
+function renderDetail() {
+  window.DetailView.render(detailEl, detailViewVM(), detailHandlers());
+}
+// vm = 书架 book VM（含 bookId/title/cover/deepLink/readerUrl）；tab: 'overview'|'reviews'|'stats'|'hotmarks'|'similar'
 function openDetail(vm, tab) {
   if (!vm || !vm.bookId) return;
   closeBubble();
-  currentDetailBookId = vm.bookId;   // 标记当前请求，供 loadDetail 竞态守卫
+  currentDetailBookId = String(vm.bookId);
+  currentDetailReadVM = vm;
+  currentDetailTab = tab || 'overview';
+  resetDetailTransient();
   detailEl.classList.add('show');
-  const h = detailHandlers(vm, tab);
   // 先用书架 VM 画占位（封面/书名立即可见），再后台补详情
-  window.DetailView.render(detailEl, window.BookDetailData.buildDetailViewModel({
+  currentDetailVm = window.BookDetailData.buildDetailViewModel({
     ok: false, info: { bookId: vm.bookId, title: vm.title, author: vm.author, cover: vm.cover }
-  }), h);
-  loadDetail(vm.bookId, h);
+  });
+  renderDetail();
+  loadDetail(currentDetailBookId);
 }
 // 书架 VM 里找该书（含 bookId/title/cover 等）；找不到退化为最小信息
 function shelfBookInfo(bookId) {
@@ -879,31 +1044,419 @@ function shelfBookInfo(bookId) {
   }
   return { bookId: String(bookId) };
 }
-// 从统计 TOP5 点开：先在书架 VM 里找，找不到用最小信息
+// 从统计/发现/笔记点开：先在书架 VM 里找，找不到用最小信息
 function openDetailById(bookId) {
   openDetail(shelfBookInfo(bookId));
 }
-async function loadDetail(bookId, handlers) {
-  const h = handlers || { onClose: closeDetail };
+async function loadDetail(bookId) {
+  const id = String(bookId);
   let cached = null;
-  try { cached = await window.wereadPC.readBookCache(bookId); } catch (_) { cached = null; }
-  if (currentDetailBookId !== bookId) return;   // 已切到别的书/已关闭，丢弃过期结果
-  if (cached && cached.vm && cached.fetchedAt && (Date.now() - cached.fetchedAt) < DETAIL_TTL) {
-    window.DetailView.render(detailEl, cached.vm, h);
+  try { cached = await window.wereadPC.readBookCache(id); } catch (_) { cached = null; }
+  if (currentDetailBookId !== id) return;   // 已切到别的书/已关闭，丢弃过期结果
+  // 旧版缓存无 readStats/hotMarks 字段，视作过期重取
+  const cacheCompatible = !!(cached && cached.vm && ('readStats' in cached.vm) && ('hotMarks' in cached.vm));
+  if (cacheCompatible && cached.fetchedAt && (Date.now() - cached.fetchedAt) < DETAIL_TTL) {
+    currentDetailVm = cached.vm;
+    renderDetail();
     return;   // 命中未过期缓存，不再打网络
   }
   let bundle = null;
-  try { bundle = await window.wereadPC.fetchBook(bookId); } catch (_) { bundle = null; }
-  if (currentDetailBookId !== bookId) return;   // 已切到别的书/已关闭，丢弃过期结果
+  try { bundle = await window.wereadPC.fetchBook(id); } catch (_) { bundle = null; }
+  if (currentDetailBookId !== id) return;   // 已切到别的书/已关闭，丢弃过期结果
   // 取数失败（无 Key/离线）时用书架信息兜底，避免占位的书名/封面被冲成“未知书名”
   const vm = window.BookDetailData.buildDetailViewModel(
-    (bundle && bundle.ok) ? bundle : { ok: false, info: shelfBookInfo(bookId) });
-  window.DetailView.render(detailEl, vm, h);
+    (bundle && bundle.ok) ? bundle : { ok: false, info: shelfBookInfo(id) });
+  currentDetailVm = vm;
+  renderDetail();
   if (bundle && bundle.ok) {
-    try { await window.wereadPC.writeBookCache(bookId, { fetchedAt: Date.now(), vm: vm }); } catch (_) {}
+    try { await window.wereadPC.writeBookCache(id, { fetchedAt: Date.now(), vm: vm }); } catch (_) {}
   }
 }
-function closeDetail() { detailEl.classList.remove('show'); currentDetailBookId = null; }
+// 热门划线按章节筛选：带 chapterUid 重新取该章节 Top 热门划线
+async function selectHotMarksChapter(uid) {
+  const bookId = currentDetailBookId;
+  if (!bookId) return;
+  const target = Number(uid) || 0;
+  if (target === detailHotChapter || detailHotLoading) return;
+  const seq = ++detailHotSeq;
+  detailHotLoading = true;
+  let r = null;
+  try { r = await window.wereadPC.fetchBestBookmarks(bookId, target); } catch (_) { r = null; }
+  if (seq !== detailHotSeq || currentDetailBookId !== bookId) return;
+  detailHotLoading = false;
+  if (!(r && r.ok && r.hotMarks) || !currentDetailVm) return;
+  const prevChapters = (currentDetailVm.hotMarks && currentDetailVm.hotMarks.chapters) || [];
+  const built = window.BookDetailData.buildHotMarks(r.hotMarks, target);
+  if (!built) return;
+  if (prevChapters.length > (built.chapters || []).length) built.chapters = prevChapters;
+  detailHotChapter = target;
+  currentDetailVm = Object.assign({}, currentDetailVm, { hotMarks: built });
+  renderDetail();
+}
+// 相似书籍：首次进入「相似」Tab 按需加载，换一批沿用 sessionId + lastIdx
+async function loadDetailSimilar(retry) {
+  const bookId = currentDetailBookId;
+  if (!bookId || !currentDetailVm) return;
+  const cur = detailSimilar;
+  if (cur.status === 'loading' || cur.loadingMore) return;
+  const isMore = cur.status === 'ok' && !retry && cur.hasMore;
+  if (cur.status === 'ok' && !retry && !cur.hasMore) return;
+  const seq = ++detailSimilarSeq;
+  const maxIdx = isMore ? cur.lastIdx : 0;
+  const sessionId = isMore ? cur.sessionId : '';
+  const prevBooks = isMore ? (cur.books || []).slice() : [];
+  detailSimilar = {
+    status: isMore ? 'ok' : 'loading', error: '', books: prevBooks,
+    hasMore: isMore ? cur.hasMore : false, loadingMore: isMore,
+    lastIdx: maxIdx, sessionId: sessionId
+  };
+  renderDetail();
+  let r = null;
+  try {
+    r = await window.wereadPC.discoverSimilar({
+      bookId,
+      context: window.DiscoverData.contextForSimilar(currentDetailVm.title || ''),
+      count: 12,
+      maxIdx,
+      sessionId
+    });
+  } catch (_) { r = null; }
+  if (seq !== detailSimilarSeq || currentDetailBookId !== bookId) return;
+  if (r && r.ok) {
+    const incoming = (r.books || []).map(b => ({ bookId: b.bookId, title: b.title, author: b.author, cover: b.cover }));
+    detailSimilar = {
+      status: 'ok', error: '',
+      books: isMore ? window.DiscoverData.appendUnique(prevBooks, incoming, 'bookId') : incoming,
+      hasMore: !!r.hasMore,
+      loadingMore: false,
+      lastIdx: Number(r.lastIdx) || maxIdx,
+      sessionId: r.sessionId || sessionId
+    };
+  } else if (isMore) {
+    // 加载更多失败：保留已展示列表，恢复「换一批」按钮可重试
+    detailSimilar = {
+      status: 'ok', error: '', books: prevBooks,
+      hasMore: cur.hasMore, loadingMore: false, lastIdx: cur.lastIdx, sessionId: cur.sessionId
+    };
+  } else {
+    detailSimilar = {
+      status: 'error', error: (r && (r.message || r.reason)) || '网络异常',
+      books: [], hasMore: false, loadingMore: false, lastIdx: 0, sessionId: ''
+    };
+  }
+  renderDetail();
+}
+function closeDetail() {
+  detailEl.classList.remove('show');
+  currentDetailBookId = null;
+  currentDetailVm = null;
+  currentDetailReadVM = null;
+  resetDetailTransient();
+}
+
+// ---- 「我的笔记」视图：笔记本列表（分页 lastSort）+ 单书笔记详情 + Markdown 导出 ----
+const notesState = {
+  connected: true,
+  overview: { loading: false, loadingMore: false, error: '', notice: '', books: [], totalBookCount: 0, totalNoteCount: 0, hasMore: false, lastSort: 0, loaded: false },
+  detail: null   // null | { loading, error, notice, exporting, vm, book }
+};
+let notesSeq = 0;
+let notesDetailSeq = 0;
+function notesHandlers() {
+  return {
+    onSettings: () => openSettings(),
+    onRefresh: () => { notesState.detail = null; notesDetailSeq++; loadNotebooks(true); },
+    onLoadMore: () => loadNotebooks(false),
+    onOpenBook: (book) => openNoteDetail(book),
+    onBack: () => { notesState.detail = null; notesDetailSeq++; renderNotes(); },
+    onExport: () => exportNoteMarkdown()
+  };
+}
+function renderNotes() { window.NotesView.render(notesEl, notesState, notesHandlers()); }
+function enterNotes() {
+  const ov = notesState.overview;
+  if (!notesState.detail && !ov.loaded && !ov.loading) { loadNotebooks(true); return; }
+  renderNotes();
+}
+async function loadNotebooks(reset) {
+  const ov = notesState.overview;
+  if (ov.loading || ov.loadingMore) return;
+  if (!reset && !ov.hasMore) return;
+  const seq = ++notesSeq;
+  if (reset) {
+    ov.loading = true; ov.error = ''; ov.loaded = false;
+    ov.books = []; ov.hasMore = false; ov.lastSort = 0;
+  } else {
+    ov.loadingMore = true; ov.error = '';
+  }
+  notesState.connected = true;
+  renderNotes();
+  const opts = { count: 30 };
+  if (!reset && ov.lastSort > 0) opts.lastSort = ov.lastSort;
+  let r = null;
+  try { r = await window.wereadPC.fetchNotebooks(opts); } catch (_) { r = null; }
+  if (seq !== notesSeq) return;
+  ov.loading = false; ov.loadingMore = false;
+  if (r && r.ok) {
+    const page = window.NotesData.buildNotebooksVM(r);
+    ov.books = reset ? page.books : window.DiscoverData.appendUnique(ov.books, page.books, 'bookId');
+    ov.totalBookCount = page.totalBookCount;
+    ov.totalNoteCount = page.totalNoteCount;
+    ov.hasMore = !!page.hasMore;
+    if (page.lastSort) ov.lastSort = page.lastSort;
+    ov.loaded = true;
+    ov.error = '';
+  } else if (r && r.reason === 'no-key') {
+    notesState.connected = false;
+    ov.error = '';
+    ov.loaded = false;
+  } else {
+    ov.error = (r && r.message) || '网络异常';
+  }
+  renderNotes();
+}
+function openNoteDetail(book) {
+  if (!book || !book.bookId) return;
+  const seq = ++notesDetailSeq;
+  notesState.detail = { loading: true, error: '', notice: '', exporting: false, vm: null, book: book };
+  renderNotes();
+  window.wereadPC.fetchMyNotes(String(book.bookId)).then((r) => {
+    if (seq !== notesDetailSeq || !notesState.detail) return;
+    if (r && r.ok) {
+      let vm = null;
+      try { vm = window.NotesData.buildNotesDetailVM(book, r); } catch (_) { vm = null; }
+      notesState.detail = { loading: false, error: vm ? '' : '笔记解析失败', notice: '', exporting: false, vm: vm, book: book };
+    } else if (r && r.reason === 'no-key') {
+      notesState.connected = false;
+      notesState.detail = null;
+    } else {
+      notesState.detail = { loading: false, error: (r && r.message) || '网络异常', notice: '', exporting: false, vm: null, book: book };
+    }
+    renderNotes();
+  }).catch((e) => {
+    if (seq !== notesDetailSeq || !notesState.detail) return;
+    notesState.detail = { loading: false, error: String((e && e.message) || e || '网络异常'), notice: '', exporting: false, vm: null, book: book };
+    renderNotes();
+  });
+}
+async function exportNoteMarkdown() {
+  const d = notesState.detail;
+  if (!d || !d.vm || d.exporting) return;
+  d.exporting = true; d.notice = '';
+  renderNotes();
+  let r = null;
+  try {
+    r = await window.wereadPC.saveTextFile({
+      name: window.NotesData.exportFileName(d.vm),
+      content: window.NotesData.toMarkdown(d.vm, { exportedAt: new Date() }),
+      title: '导出 Markdown'
+    });
+  } catch (e) { r = { ok: false, message: String((e && e.message) || e) }; }
+  if (notesState.detail !== d) return;
+  d.exporting = false;
+  if (r && r.ok) d.notice = '已导出到：' + r.path;
+  else if (r && r.canceled) d.notice = '';
+  else d.notice = '导出失败：' + ((r && r.message) || '未知错误');
+  renderNotes();
+}
+
+// ---- 「发现」视图：搜索 / 为你推荐 / 朋友在读 ----
+const discoverState = {
+  connected: true,
+  searchDraft: { keyword: '', scope: 10 },
+  search: { keyword: '', scope: 10, loading: false, loadingMore: false, error: '', searched: false, groups: [], hasMore: false, lastIdx: 0 },
+  recommend: { loading: false, error: '', books: [], maxIdx: 0, loaded: false },
+  friends: { loading: false, loadingMore: false, error: '', items: [], hasMore: false, nextMaxIdx: 0, synckey: 0, loaded: false }
+};
+let discoverSearchSeq = 0;
+let discoverRecSeq = 0;
+let discoverFrSeq = 0;
+function syncDiscoverDraft() {
+  const inp = discoverEl.querySelector('.dc-search-input');
+  const sel = discoverEl.querySelector('.dc-scope');
+  if (inp) discoverState.searchDraft.keyword = inp.value;
+  if (sel) discoverState.searchDraft.scope = Number(sel.value) || 10;
+}
+function discoverOpenBook(vm) {
+  if (!vm || !vm.bookId) return;
+  if (vm.readerUrl) { openBook(vm); return; }
+  openDetailById(vm.bookId);
+}
+function discoverHandlers() {
+  return {
+    onSettings: () => openSettings(),
+    onSearch: (kw, scope) => startDiscoverSearch(kw, scope),
+    onSearchMore: () => loadDiscoverSearchMore(),
+    onRefreshRecommend: () => loadDiscoverRecommend(true),
+    onRefreshFriends: () => loadDiscoverFriends('refresh'),
+    onLoadMoreFriends: () => loadDiscoverFriends('more'),
+    onOpenBook: (vm) => discoverOpenBook(vm)
+  };
+}
+function renderDiscover() {
+  syncDiscoverDraft();
+  window.DiscoverView.render(discoverEl, discoverState, discoverHandlers());
+}
+function enterDiscover() {
+  let started = false;
+  if (!discoverState.recommend.loaded && !discoverState.recommend.loading) { loadDiscoverRecommend(false); started = true; }
+  if (!discoverState.friends.loaded && !discoverState.friends.loading) { loadDiscoverFriends('init'); started = true; }
+  if (!started) renderDiscover();
+}
+async function startDiscoverSearch(keyword, scope) {
+  const kw = String(keyword || '').trim();
+  if (!kw) return;
+  const sc = Number(scope);
+  const s = discoverState.search;
+  const seq = ++discoverSearchSeq;
+  s.keyword = kw;
+  s.scope = isFinite(sc) ? sc : 10;
+  s.loading = true; s.loadingMore = false; s.error = '';
+  s.searched = true; s.groups = []; s.hasMore = false; s.lastIdx = 0;
+  discoverState.searchDraft.keyword = kw;
+  discoverState.searchDraft.scope = s.scope;
+  discoverState.connected = true;
+  renderDiscover();
+  let r = null;
+  try {
+    r = await window.wereadPC.discoverSearch({
+      keyword: kw,
+      context: window.DiscoverData.contextForSearch(kw),
+      scope: s.scope,
+      maxIdx: 0
+    });
+  } catch (_) { r = null; }
+  if (seq !== discoverSearchSeq) return;
+  s.loading = false;
+  if (r && r.ok) {
+    s.groups = window.DiscoverData.mergeSearchGroups([], r.groups || []);
+    s.hasMore = !!r.hasMore;
+    s.lastIdx = Number(r.lastIdx) || 0;
+    s.error = '';
+  } else if (r && r.reason === 'no-key') {
+    discoverState.connected = false;
+  } else {
+    s.error = (r && r.message) || '网络异常';
+  }
+  renderDiscover();
+}
+async function loadDiscoverSearchMore() {
+  const s = discoverState.search;
+  if (s.loading || s.loadingMore || !s.hasMore) return;
+  const seq = discoverSearchSeq;
+  s.loadingMore = true; s.error = '';
+  renderDiscover();
+  let r = null;
+  try {
+    r = await window.wereadPC.discoverSearch({
+      keyword: s.keyword,
+      context: window.DiscoverData.contextForSearch(s.keyword),
+      scope: s.scope,
+      maxIdx: s.lastIdx
+    });
+  } catch (_) { r = null; }
+  if (seq !== discoverSearchSeq) return;
+  s.loadingMore = false;
+  if (r && r.ok) {
+    s.groups = window.DiscoverData.mergeSearchGroups(s.groups, r.groups || []);
+    s.hasMore = !!r.hasMore;
+    if (Number(r.lastIdx) > s.lastIdx) s.lastIdx = Number(r.lastIdx);
+    s.error = '';
+  } else if (r && r.reason === 'no-key') {
+    discoverState.connected = false;
+  } else {
+    s.error = (r && r.message) || '网络异常';
+  }
+  renderDiscover();
+}
+async function loadDiscoverRecommend(forceNew) {
+  const rec = discoverState.recommend;
+  if (rec.loading) return;
+  const seq = ++discoverRecSeq;
+  const reqMaxIdx = forceNew && rec.maxIdx > 0 ? rec.maxIdx : 0;
+  rec.loading = true; rec.error = '';
+  discoverState.connected = true;
+  renderDiscover();
+  let r = null;
+  try {
+    r = await window.wereadPC.discoverRecommend({
+      context: window.DiscoverData.contextForRecommend(),
+      count: 12,
+      maxIdx: reqMaxIdx
+    });
+  } catch (_) { r = null; }
+  if (seq !== discoverRecSeq) return;
+  // 换一批翻到末尾返回空：回到开头重新拉一轮
+  if (forceNew && reqMaxIdx > 0 && r && r.ok && !(r.books || []).length) {
+    rec.loading = false;
+    rec.maxIdx = 0;
+    loadDiscoverRecommend(true);
+    return;
+  }
+  rec.loading = false;
+  if (r && r.ok) {
+    const books = r.books || [];
+    rec.books = books;
+    rec.maxIdx = reqMaxIdx + books.length;
+    rec.loaded = true;
+    rec.error = '';
+  } else if (r && r.reason === 'no-key') {
+    discoverState.connected = false;
+    rec.loaded = false;
+  } else {
+    rec.error = (r && r.message) || '网络异常';
+    rec.loaded = true;
+  }
+  renderDiscover();
+}
+async function loadDiscoverFriends(mode) {
+  const f = discoverState.friends;
+  if (f.loading || f.loadingMore) return;
+  const m = mode || 'init';
+  if (m === 'more' && (!f.loaded || !f.hasMore)) return;
+  if (m === 'more' && !(f.nextMaxIdx > 0)) { f.hasMore = false; renderDiscover(); return; }
+  const seq = ++discoverFrSeq;
+  const opts = { count: 20 };
+  if (m === 'more') {
+    opts.maxIdx = f.nextMaxIdx;
+    f.loadingMore = true;
+    f.error = '';
+  } else {
+    if (m === 'refresh' && f.synckey) opts.synckey = f.synckey;
+    f.loading = true;
+    f.error = '';
+  }
+  discoverState.connected = true;
+  renderDiscover();
+  let r = null;
+  try { r = await window.wereadPC.discoverFriends(opts); } catch (_) { r = null; }
+  if (seq !== discoverFrSeq) return;
+  f.loading = false; f.loadingMore = false;
+  if (r && r.ok) {
+    const page = window.DiscoverData.decorateFriends(r);
+    if (m === 'more') {
+      const prevCursor = opts.maxIdx;
+      f.items = window.DiscoverData.appendUnique(f.items, page.items, 'itemId');
+      f.hasMore = !!page.hasMore && page.nextMaxIdx > 0 && page.nextMaxIdx < prevCursor;
+      f.nextMaxIdx = page.nextMaxIdx;
+      if (page.synckey) f.synckey = page.synckey;
+    } else {
+      f.items = page.items;
+      f.hasMore = !!page.hasMore;
+      f.nextMaxIdx = page.nextMaxIdx;
+      f.synckey = page.synckey;
+      f.loaded = true;
+    }
+    f.error = '';
+  } else if (r && r.reason === 'no-key') {
+    discoverState.connected = false;
+    f.loaded = false;
+  } else {
+    f.error = (r && r.message) || '网络异常';
+    if (m !== 'more') f.loaded = true;
+  }
+  renderDiscover();
+}
 
 // ---- 首次气泡引导（localStorage 记忆，只弹一次）----
 function showBubbleOnce() {
@@ -1007,6 +1560,8 @@ async function renderSettings() {
       await window.wereadPC.writeAuth(next);
       await renderSettings();
       if (libTab === 'stats') loadStats();   // 保存后立即用新凭证重取
+      else if (libTab === 'discover') enterDiscover();
+      else if (libTab === 'notes') enterNotes();
     },
     onClearManual: async () => {
       const next = Object.assign({}, auth, { manualKey: '', manualCookie: '' });
@@ -1030,9 +1585,19 @@ async function renderSettings() {
     onClearCache: async () => {
       try { await window.wereadPC.clearCache(); } catch (_) {}
       statsVm = null;
+      for (const k of Object.keys(yearBooksCache)) delete yearBooksCache[k];
+      yearBooksYear = null; yearBooksLoading = false; yearBooksError = ''; yearBooksSeq++;
+      notesSeq++; notesDetailSeq++;
+      notesState.detail = null;
+      notesState.overview.loading = false; notesState.overview.loadingMore = false;
+      notesState.overview.loaded = false; notesState.overview.books = []; notesState.overview.error = ''; notesState.overview.notice = '';
+      discoverSearchSeq++; discoverRecSeq++; discoverFrSeq++;
+      discoverState.recommend = { loading: false, error: '', books: [], maxIdx: 0, loaded: false };
+      discoverState.friends = { loading: false, loadingMore: false, error: '', items: [], hasMore: false, nextMaxIdx: 0, synckey: 0, loaded: false };
+      discoverState.search = { keyword: '', scope: 10, loading: false, loadingMore: false, error: '', searched: false, groups: [], hasMore: false, lastIdx: 0 };
       paintSideReadTime(null);
       paintSideIdentity(null);
-      setStatus('已清除本地缓存（书架 / 统计 / 详情 / 身份），下次进入将重新拉取');
+      setStatus('已清除本地缓存（书架 / 统计 / 详情 / 身份 / 发现 / 笔记），下次进入将重新拉取');
     },
     onRefreshStats: () => { closeSettings(); showStats(); },
     onThemeChange: async (v) => {
@@ -1151,6 +1716,14 @@ navShelfBtn.addEventListener('click', () => {
   showShelf();
   refreshShelf();
 });
+navDiscoverBtn.addEventListener('click', () => {
+  closeDetail();
+  showDiscover();
+});
+navNotesBtn.addEventListener('click', () => {
+  closeDetail();
+  showNotes();
+});
 navStatsBtn.addEventListener('click', () => {
   closeDetail();
   showStats();
@@ -1237,6 +1810,8 @@ function setAuthGuide(on) {
   if (on) {
     shelfEl.classList.remove('show');
     statsEl.classList.remove('show');
+    discoverEl.classList.remove('show');
+    notesEl.classList.remove('show');
     setNavActive('shelf');
   }
 }
@@ -1298,6 +1873,8 @@ function startKeyScrape() {
         }
         refreshConnStatus();
         if (libTab === 'stats') loadStats();
+        else if (libTab === 'discover' && !discoverState.recommend.loaded) enterDiscover();
+        else if (libTab === 'notes' && !notesState.overview.loaded) enterNotes();
       }
     } catch (_) {}
   }, 1500);
@@ -1361,6 +1938,8 @@ function bindAuthGuide() {
     }
     refreshConnStatus();
     if (libTab === 'stats') loadStats();
+    else if (libTab === 'discover' && !discoverState.recommend.loaded) enterDiscover();
+    else if (libTab === 'notes' && !notesState.overview.loaded) enterNotes();
   });
   if (skip) skip.addEventListener('click', () => {
     setAuthGuide(false);

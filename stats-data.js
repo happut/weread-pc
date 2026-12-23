@@ -31,6 +31,13 @@
     if (h <= 0) return mm + 'm';
     return mm > 0 ? h + 'h' + mm + 'm' : h + 'h';
   }
+  // 字数：276048 → '27.6万字'；小值按字
+  function fmtWords(n) {
+    const w = Number(n) || 0;
+    if (w <= 0) return '0';
+    if (w >= 100000000) return (Math.round(w / 10000000) / 10) + '亿字';
+    return w >= 10000 ? (Math.round(w / 1000) / 10) + '万字' : w + '字';
+  }
   function localDay(d) {
     return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
   }
@@ -168,6 +175,47 @@
     return order.map(t => ({ title: t, count: counts[t] }));
   }
 
+  // ②b 周期共享概览（读过/读完/字数/笔记），来自 /readdata/detail 的 shareInfo
+  function buildShare(share) {
+    if (!share || typeof share !== 'object') return null;
+    return {
+      readCount: Number(share.hadReadingCount) || 0,
+      finishCount: Number(share.finishReadingCount) || 0,
+      wordCount: Number(share.readingWordCount) || 0,
+      wordText: fmtWords(share.readingWordCount),
+      finishWordCount: Number(share.finishReadingWordCount) || 0,
+      finishWordText: fmtWords(share.finishReadingWordCount),
+      notesCount: Number(share.notesCount) || 0
+    };
+  }
+
+  // 年度读完书单：该年 shareInfo.finishReadingBookIds × 书籍信息 map
+  function buildYearBooksVM(share, infos, year) {
+    const s = share || {};
+    const map = infos || {};
+    const ids = Array.isArray(s.finishReadingBookIds) ? s.finishReadingBookIds.map(String) : [];
+    const seen = {};
+    const books = [];
+    for (const id of ids) {
+      if (!id || seen[id]) continue;
+      seen[id] = true;
+      const info = map[id] || map[Number(id)] || {};
+      books.push({
+        bookId: id,
+        title: info.title || '',
+        author: info.author || '',
+        cover: info.cover || ''
+      });
+    }
+    return {
+      year: Number(year) || new Date().getFullYear(),
+      total: Number(s.finishReadingCount) || books.length,
+      readCount: Number(s.hadReadingCount) || 0,
+      wordText: fmtWords(s.finishReadingWordCount),
+      books
+    };
+  }
+
   // 总装：StatsBundle + 可选 shelfVM + 维度 → 看板视图模型
   // metricByDim/cellsByDim 全量带出，切维度时 withDim 本地派生，不重新请求
   function buildStatsViewModel(bundle, shelfVM, year, dim) {
@@ -187,12 +235,18 @@
       month: buildMetric(b.totals, 'month'),
       year: buildMetric(b.totals, 'year')
     };
+    const shareByDim = {
+      week: buildShare(b.share && b.share.week),
+      month: buildShare(b.share && b.share.month),
+      year: buildShare(b.share && b.share.year)
+    };
     return {
       connected: connected,
       fetchedAt: b.fetchedAt || null,
       year: y,
       dim: d0,
       metricByDim: metricByDim, metric: metricByDim[d0],
+      shareByDim: shareByDim, share: shareByDim[d0],
       cellsByDim: cellsByDim, cells: cellsByDim[d0],
       heatMonth: curMonth,
       preference: buildPreference(b.preference, shelfVM),   // 退化仍可用
@@ -218,18 +272,19 @@
     };
   }
 
-  // 切维度：浅拷贝换 dim/metric/cells（缓存 vm 也适用）
+  // 切维度：浅拷贝换 dim/metric/cells/share（缓存 vm 也适用）
   function withDim(vm, dim) {
     const d = normDim(dim);
     const v = Object.assign({}, vm || {}, { dim: d });
     if (v.metricByDim) v.metric = v.metricByDim[d];
     if (v.cellsByDim) v.cells = v.cellsByDim[d];
+    if (v.shareByDim) v.share = v.shareByDim[d];
     return v;
   }
 
   const api = {
-    levelOf, levelOfMonth, secToHours, secToHours1, fmtDur, localDay, dayBefore,
-    buildMonthHeat, buildDayHeat, buildWeekDays, buildMetric,
+    levelOf, levelOfMonth, secToHours, secToHours1, fmtDur, fmtWords, localDay, dayBefore,
+    buildMonthHeat, buildDayHeat, buildWeekDays, buildMetric, buildShare, buildYearBooksVM,
     buildPreference, buildTopBooks, buildStreak, dedupeMedals, buildStatsViewModel, withDim, buildSideReadTime
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

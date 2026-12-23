@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, nativeTheme, net, powerSaveBlocker, screen, session, shell } = require('electron');
+const { app, BrowserWindow, dialog, ipcMain, nativeTheme, net, powerSaveBlocker, screen, session, shell } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
@@ -268,20 +268,19 @@ ipcMain.handle('book-cache-write', (_, bookId, vm) => { ensureDir(BOOK_CACHE_DIR
 
 // Agent 取数：主进程读 auth → resolveAuth → key 模式才能走网关（cookie 模式无法驱动 Bearer 网关，降级）
 function resolveCurrentAuth() { return WereadAuth.resolveAuth(readJson(AUTH_PATH) || {}); }
-ipcMain.handle('weread-fetch-stats', async () => {
-  const r = resolveCurrentAuth();
-  if (r.mode !== 'key') return { ok: false, reason: 'no-key' };
-  try { return await WereadApi.fetchStatsBundle(r.key); }
-  catch (e) { return { ok: false, reason: 'fetch-failed', message: String((e && e.message) || e) }; }
-});
-ipcMain.handle('weread-fetch-book', async (_, bookId) => {
-  const r = resolveCurrentAuth();
-  if (r.mode !== 'key') return { ok: false, reason: 'no-key' };
-  try { return await WereadApi.fetchBookBundle(r.key, String(bookId)); }
-  catch (e) { return { ok: false, reason: 'fetch-failed', message: String((e && e.message) || e) }; }
-});
+// 统一包装：key 模式才调网关；异常归一成 {ok:false, reason, message}，不把底层错误抛给渲染层
+function withGatewayKey(fn) {
+  return async (_, ...args) => {
+    const r = resolveCurrentAuth();
+    if (r.mode !== 'key') return { ok: false, reason: 'no-key' };
+    try { return Object.assign({ ok: true }, await fn(r.key, ...args)); }
+    catch (e) { return { ok: false, reason: 'fetch-failed', message: String((e && e.message) || e) }; }
+  };
+}
+ipcMain.handle('weread-fetch-stats', withGatewayKey((key) => WereadApi.fetchStatsBundle(key)));
+ipcMain.handle('weread-fetch-book', withGatewayKey((key, bookId) => WereadApi.fetchBookBundle(key, String(bookId))));
 
-// 自己的昵称/头像只能从个人点评回包的 author 取；一条点评都没有时确实取不到
+// 身份条：优先 /user（昵称/头像/签名），同时并行走个人点评路径拿资深会员标记
 ipcMain.handle('weread-fetch-identity', async () => {
   const r = resolveCurrentAuth();
   if (r.mode !== 'key') return { ok: false, reason: 'no-key' };
@@ -290,6 +289,41 @@ ipcMain.handle('weread-fetch-identity', async () => {
     return identity ? { ok: true, identity, fetchedAt: Date.now() } : { ok: false, reason: 'no-identity' };
   }
   catch (e) { return { ok: false, reason: 'fetch-failed', message: String((e && e.message) || e) }; }
+});
+
+ipcMain.handle('weread-fetch-bestbookmarks', withGatewayKey((key, bookId, chapterUid) =>
+  WereadApi.fetchBestBookmarks(key, bookId, chapterUid).then(hotMarks => ({ hotMarks }))));
+ipcMain.handle('weread-fetch-notebooks', withGatewayKey((key, opts) => WereadApi.fetchNotebooksPage(key, opts)));
+ipcMain.handle('weread-fetch-my-notes', withGatewayKey((key, bookId) => WereadApi.fetchMyNotes(key, bookId)));
+ipcMain.handle('weread-fetch-year-books', withGatewayKey((key, year) => WereadApi.fetchYearBooks(key, year)));
+ipcMain.handle('weread-fetch-book-infos', withGatewayKey((key, ids) =>
+  WereadApi.fetchBookInfos(key, ids).then(infos => ({ infos }))));
+ipcMain.handle('weread-discover-friends', withGatewayKey((key, opts) => WereadApi.fetchFriends(key, opts)));
+ipcMain.handle('weread-discover-recommend', withGatewayKey((key, opts) => WereadApi.fetchRecommend(key, opts)));
+ipcMain.handle('weread-discover-similar', withGatewayKey((key, opts) => WereadApi.fetchSimilar(key, opts)));
+ipcMain.handle('weread-discover-search', withGatewayKey((key, opts) => WereadApi.fetchSearch(key, opts)));
+
+// 导出 Markdown 等文本文件：弹系统保存框，用户取消返回 canceled（不写盘）
+ipcMain.handle('save-text-file', async (_, opts) => {
+  const o = opts || {};
+  const name = String(o.name || 'export.md').replace(/[\\/:*?"<>|]/g, '_');
+  const content = String(o.content || '');
+  try {
+    let filePath = o.path || '';
+    if (!filePath) {
+      const r = await dialog.showSaveDialog(win, {
+        title: String(o.title || '保存文件'),
+        defaultPath: path.join(app.getPath('downloads'), name),
+        filters: [{ name: 'Markdown', extensions: ['md'] }]
+      });
+      if (r.canceled || !r.filePath) return { ok: false, canceled: true };
+      filePath = r.filePath;
+    }
+    fs.writeFileSync(filePath, content, 'utf8');
+    return { ok: true, path: filePath };
+  } catch (e) {
+    return { ok: false, message: String((e && e.message) || e) };
+  }
 });
 
 // ---- 检查更新与一键更新（源：GitHub releases）----
