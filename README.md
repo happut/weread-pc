@@ -22,6 +22,7 @@ Electron + webview 套一层网页版，这两件事都能就地解决。后来�
 | | 说明 |
 | --- | --- |
 | 常驻左侧栏 | 上部「**书桌**」列出打开过的书（本地记录，重启仍在）；左下角 `书架` / `我的` / `设置`，可折叠 |
+| 默认布局 | 启动自动恢复上次读的书：左侧书桌（200px）+ 右侧单栏阅读（阅读区 1059px，窗口 1259px）；侧栏折叠时窗口 1119px |
 | 无系统标题栏 | 红绿灯嵌进侧栏，侧栏与工具条均可拖动窗口 |
 | 点书即读 | 书卡**单击直接进阅读**；右键或 hover `⋯` → 阅读 / 查看详情 / 查看统计 |
 | 多书保活 | 每本打开过的书独立 webview，切书不重载，进度和画布原样保留 |
@@ -32,7 +33,7 @@ Electron + webview 套一层网页版，这两件事都能就地解决。后来�
 | --- | --- |
 | 字号缩放 | 50%–200% 连续可调（正文是 canvas，靠整体 zoom） |
 | 上一页 / 下一页 | 工具条 + `⌘/Ctrl+←` / `⌘/Ctrl+→` |
-| 单页模式 | 工具条「单页」toggle：收窄窗口消除双页中缝，再点还原原宽度 |
+| 单页模式 | 工具条「单页」toggle：按微信读书阅读区单栏极限 1059px（≥1060px 自动双栏）收窄/还原窗口；手动拖窗口靠近 1259px（折叠侧栏 1119px）自动磁吸对齐，继续拖动可脱离 |
 | 自动翻页 | 间隔 3–600 秒，翻页期间阻止系统休眠 |
 | 设置记忆 | 缩放比例与自动翻页间隔本地持久化，重启恢复 |
 | 跨屏自愈 | 换显示器后自动重绘，修复 canvas 字形错位 |
@@ -148,6 +149,8 @@ weread-pc/
 ├── shelf-data.js       # 书架 VM（纯函数）
 ├── shelf-fetch.js      # webview 同源取书架 + 缓存编排
 ├── shelf-view.js       # 书架网格、虚拟滚动、书卡右键菜单
+├── reader-layout.js    # 阅读区单栏/双栏宽度阈值（纯函数）
+├── chrome-ua.js        # 按平台与内置 Chromium 版本生成标准 Chrome UA（纯函数）
 ├── weread-auth.js      # 认证路由（纯函数）
 ├── weread-api.js       # Agent Gateway 客户端 + skill_version 自动跟随
 ├── stats-data.js       # 统计 VM（纯函数）
@@ -157,7 +160,7 @@ weread-pc/
 ├── settings-view.js    # 设置模态（外观 / 退出登录 / 清缓存 / Key）
 ├── build.sh            # 跨平台打包（macOS arm64/x64 · win32 · linux）
 ├── assets/icons/       # 应用图标（美短猫书 SVG + PNG + ICNS）
-├── test/               # node:test 单测（npm test，62 例）
+├── test/               # node:test 单测（npm test，126 例）
 └── release-notes-v*.md
 ```
 
@@ -180,13 +183,19 @@ weread-pc/
 
 > ⚠️ `auth.json` 与 Cookie 文件在本机磁盘，勿整包外发。
 
+## 接口与 User-Agent
+
+- 页面只加载微信读书官方站点：网页书架、阅读器、`/r/weread-skills` 授权页。
+- 书架数据在官方页面同源上下文里读取 `/web/shelf/sync`（网页版自身使用的接口）。
+- 统计、书籍详情、笔记与发现页调用官方 Agent Gateway（`https://i.weread.qq.com/api/agent/gateway`），凭据为用户在官方授权页生成或手动填写的 `wrk-` API Key。
+- User-Agent 由 `chrome-ua.js` 按当前平台与内置 Chromium 主版本生成标准桌面 Chrome UA（`Chrome/<major>.0.0.0`），不包含 `Electron` 或应用名；不伪造签名，不绕过登录/付费校验，不调用未公开接口。
+
 ## 已知限制
 
 - 正文 canvas 渲染，**无法选中复制**、无法划词划线。
 - 依赖网页版内部类名（`.wr_canvasContainer` 等），官方改版可能要改选择器。
 - 统计 API 的 `skill_version` 已做自动跟随；若官方改接口语义仍需改代码。
-- 界面与快捷键以 macOS 为第一公民（`hiddenInset` 标题栏、红绿灯嵌侧栏）；Windows/Linux 可运行但标题栏拖拽区与 UA 仍按桌面 Chrome 上报，未做逐平台精修。
-- 阅读时长上报依赖把 UA 伪装成标准桌面 Chrome（见 `main.js`），属微信读书 ToS 灰色地带，请自行评估使用。
+- 界面与快捷键以 macOS 为第一公民（`hiddenInset` 标题栏、红绿灯嵌侧栏）；Windows/Linux 可运行但标题栏拖拽区未做逐平台精修。
 
 ## 待办
 

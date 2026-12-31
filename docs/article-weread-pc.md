@@ -103,11 +103,11 @@ g.sendInputEvent({ type: 'mouseUp',   x, y, button: 'left', clickCount: 1 });
 
 `sendInputEvent` 产生的是 `isTrusted: true` 的事件，和真鼠标无异。唤出会自动隐藏的工具栏也是同理——注入一次真实 `mouseMove`。
 
-## 一个灰色地带：阅读时长
+## 标准 Chrome UA
 
-Electron 默认 UA 带 `Electron/xx` 和应用名，微信读书识别为非标准客户端后**不计阅读时长**。我把 UA 伪装成标准桌面 Chrome，时长才正常上报。
+Electron 默认 UA 带 `Electron/xx` 和应用名，并不是标准桌面 Chrome。项目在启动时按当前平台与内置 Chromium 主版本生成标准桌面 Chrome UA（`chrome-ua.js`），默认会话与微信读书 webview 统一使用，不含 `Electron` 或应用名。
 
-这点我在 README 和代码注释里都写明了：它属微信读书 ToS 的灰色地带，使用者自行评估。开源项目把这种事藏着掖着没意义，摊开讲反而省事。
+页面与接口只走微信读书官方网页与官方 Agent Gateway：书架走网页版同源 `/web/shelf/sync`，统计/发现/笔记走官方 `wrk-` Key 的 Agent Gateway，不调用未公开接口、不伪造签名。
 
 ## 架构上几个刻意的选择
 

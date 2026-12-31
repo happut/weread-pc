@@ -6,16 +6,20 @@ const { execFile } = require('child_process');
 const WereadAuth = require('./weread-auth.js');
 const WereadApi = require('./weread-api.js');
 const { compareVersions, pickAsset } = require('./update-data.js');
+const ReaderLayout = require('./reader-layout.js');
+const ChromeUA = require('./chrome-ua.js');
 
 let win = null;
 let powerSaveId = null;
 let guest = null;        // 最近附着的 webview webContents（兜底）
 const guests = new Map(); // webContentsId -> webContents（多书 webview 保活）
 let lastDisplayId = null;
+let snapSideWidth = ReaderLayout.SIDE_WIDTH;  // 当前侧栏宽度（渲染层同步，决定磁吸目标）
 
-// 阅读页 webview 用 persist:weread 分区。默认 Electron UA 含 "Electron/xx" 和 app 名，
-// 被官方识别为非标准客户端后不计阅读时长。这里伪装成标准桌面 Chrome，使时长正常上报。
-const WEREAD_UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36';
+// 使用与当前平台、内置 Chromium 主版本匹配的标准桌面 Chrome UA，
+// 不包含 Electron / 应用名；页面与接口只走微信读书官方网页与官方 Agent Gateway。
+const WEREAD_UA = ChromeUA.standardChromeUA(process.platform, process.versions.chrome);
+app.userAgentFallback = WEREAD_UA;
 
 function resolveGuest(webContentsId) {
   if (webContentsId != null && webContentsId !== '') {
@@ -97,14 +101,15 @@ function writeJson(p, v) { try { fs.writeFileSync(p, JSON.stringify(v), 'utf8');
 function safeCacheName(id) { return String(id || '').replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128) || '_unknown'; }
 
 function createWindow() {
-  // 必须在 webview 加载前设置该分区的 UA，否则首屏请求仍走默认 Electron UA
+  // 必须在 webview 加载前设置该分区的 UA，确保首屏请求即使用标准 Chrome UA
   session.fromPartition('persist:weread').setUserAgent(WEREAD_UA);
 
   win = new BrowserWindow({
-    // 默认单页展示：阅读器在宽 ≤1000px 时自动单页（消除双页中缝）；
-    // 想双页时手动拉宽窗口即可
-    width: 1000,
+    // 默认「左侧书桌 200px + 右侧单栏阅读」：阅读区 = 窗口宽 - 侧栏宽，
+    // 微信读书阅读器在阅读区 ≤1059px 时单栏、≥1060px 时双栏（见 reader-layout.js）
+    width: 1259,
     height: 840,
+    useContentSize: true,   // 宽高按内容区算，避免窗口边框吃掉像素导致阅读区越界成双栏
     minWidth: 900,
     minHeight: 600,
     title: 'WeRead PC',
@@ -145,6 +150,41 @@ function createWindow() {
       setTimeout(forceRerender, 250); // 等系统完成 DPR 切换
     }
   });
+
+  // 拖动窗口边缘调宽：靠近单栏极限宽度（侧栏宽 + 1059）时磁吸对齐，继续拖出范围即释放。
+  // 只在手动 resize 时触发（setBounds/setSize 不触发）；macOS 的 edge 只有 right/bottom，
+  // 左右边缘按 newBounds.x 是否变化区分
+  const SNAP_MAGNET = 24;
+  let snapHeld = false;
+  let snapSuppressed = false;
+  win.on('will-resize', (event, newBounds, details) => {
+    if (details && details.edge === 'bottom') return;
+    const cur = win.getBounds();
+    if (newBounds.width === cur.width && newBounds.x === cur.x) return;   // 纯纵向拖动
+    const frameW = cur.width - win.getContentSize()[0];   // 窗口边框宽（macOS 为 0，Windows 有边框）
+    const rawW = Math.round(newBounds.width - frameW);
+    const target = ReaderLayout.singleColumnWindowWidth(snapSideWidth);
+    const inZone = Math.abs(rawW - target) <= SNAP_MAGNET;
+    if (snapHeld) {
+      if (inZone) { event.preventDefault(); return; }
+      snapHeld = false;
+      snapSuppressed = true;
+      return;   // 放行本次原生 resize，跟随指针离开
+    }
+    if (!inZone) { snapSuppressed = false; return; }
+    if (snapSuppressed) return;
+    event.preventDefault();
+    snapHeld = true;
+    const outerW = Math.round(frameW + target);
+    const leftEdge = newBounds.x !== cur.x;
+    win.setBounds({
+      x: leftEdge ? cur.x + cur.width - outerW : cur.x,
+      y: newBounds.y,
+      width: outerW,
+      height: newBounds.height
+    });
+  });
+  win.on('resized', () => { snapHeld = false; snapSuppressed = false; });
 }
 
 ipcMain.handle('power-save', (_, on) => {
@@ -191,13 +231,20 @@ ipcMain.handle('guest-move', (_, webContentsId, x, y) => {
   catch (_) { return false; }
 });
 
-// 把窗口宽度调到单页模式阈值（≤1000px 时阅读器自动单页，消除双页中缝）
+// 把窗口宽度调到单栏/双栏目标（侧栏宽 + 阅读区 1059/1060，见 reader-layout.js）
 ipcMain.handle('set-window-width', (_, width) => {
   if (!win) return false;
   // 读内容高度（getContentSize）与 setContentSize 配对；若误用 getSize（外层含标题栏）
   // 会把外层高当内容高写入，每点一次窗口就累加一个标题栏高度
   const height = win.getContentSize()[1];
   win.setContentSize(Math.min(1600, Math.max(800, width)), height);
+  return true;
+});
+
+// 渲染层同步侧栏当前宽度（展开 200 / 折叠 60）：窗口磁吸目标 = 侧栏宽 + 阅读区单栏极限
+ipcMain.handle('set-side-width', (_, width) => {
+  const w = Number(width);
+  if (Number.isFinite(w) && w > 0 && w < 1000) snapSideWidth = w;
   return true;
 });
 

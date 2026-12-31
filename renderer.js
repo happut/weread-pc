@@ -34,6 +34,7 @@ let pendingOpen = false;    // 正在打开某本书：等 reader 正文就绪�
 let pendingOpenBookId = null;
 let libTab = 'shelf';       // 'shelf' | 'discover' | 'notes' | 'stats'，仅 mode==='shelf' 时有意义
 let bubbleEl = null;      // 首次引导气泡节点
+let widthBeforeSinglePage = null;  // 单栏 toggle 前记录的双栏窗口宽度，用于再点还原
 
 // ---- 多 book webview 保活：切换书不重载 ----
 // 每本书一个 webview，隐藏（display:none）但不销毁，阅读进度/滚动/画布均保留
@@ -330,6 +331,8 @@ let awaitingLogin = false;     // 「去登录」后等待扫码，成功则收�
 let currentOpenBookId = null;
 
 const OPEN_BOOKS_KEY = 'wereadpc.openBooks';
+const LAST_READ_BOOK_KEY = 'wereadpc.lastReadBookId';
+const LOGGED_OUT_KEY = 'wereadpc.loggedOut';
 function loadOpenBooks() {
   try {
     const raw = JSON.parse(localStorage.getItem(OPEN_BOOKS_KEY) || '[]');
@@ -360,6 +363,10 @@ function setSideCollapsed(on) {
   if (rsCollapseBtn) { rsCollapseBtn.textContent = arrow; rsCollapseBtn.title = title; }
   if (rsHandleBtn) { rsHandleBtn.textContent = arrow; rsHandleBtn.title = title; }
   try { localStorage.setItem(SIDEBAR_COLLAPSED_KEY, on ? '1' : '0'); } catch (_) {}
+  if (window.wereadPC && window.wereadPC.setSideWidth && window.ReaderLayout) {
+    window.wereadPC.setSideWidth(on ? window.ReaderLayout.SIDE_COLLAPSED_WIDTH : window.ReaderLayout.SIDE_WIDTH);
+  }
+  syncSinglePageBtn();   // 侧栏宽度变了，阅读区宽度跟着变：刷新「单页」按钮高亮
   // 主区 left 随 --side-w 瞬时变化，强制一次重绘，避免合成层残影
   requestAnimationFrame(() => {
     shelfEl.style.display = shelfEl.style.display;
@@ -461,6 +468,7 @@ function paintReadSide() {
 function rememberOpenBook(vm) {
   if (!vm || !vm.bookId) return;
   const id = String(vm.bookId);
+  try { localStorage.setItem(LAST_READ_BOOK_KEY, id); } catch (_) {}
   const item = {
     bookId: id,
     title: vm.title || '',
@@ -483,6 +491,19 @@ function rememberOpenBook(vm) {
     currentOpenBookId = id;
     updateSidebarHighlight();
   }
+}
+
+// 启动时要恢复阅读的书：上次读的那本；无记录（旧版本升级）取置顶优先的第一本；
+// 主动退出登录后不自动开书，避免右侧阅读页直接落到登录页
+function lastReadDeskBook() {
+  if (!openBooks.length) return null;
+  try { if (localStorage.getItem(LOGGED_OUT_KEY) === '1') return null; } catch (_) {}
+  let lastId = null;
+  try { lastId = localStorage.getItem(LAST_READ_BOOK_KEY); } catch (_) {}
+  const hit = lastId && openBooks.find(x => x.bookId === String(lastId));
+  if (hit && hit.vm) return hit;
+  const ordered = openBooks.slice().sort((a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0));
+  return ordered[0] && ordered[0].vm ? ordered[0] : null;
 }
 
 // 书桌置顶：置顶书排前（组内保持原顺序），右键菜单切换
@@ -695,9 +716,14 @@ function openBook(vm) {
     domReady = true;
     applyFont();
     if (pendingOpen && pendingOpenBookId === id) {
-      pendingOpen = false;
-      pendingOpenBookId = null;
-      waitReaderReady(revealReader, 6000, wv);
+      waitReaderReady((ready) => {
+        if (pendingOpen && pendingOpenBookId === id) {
+          pendingOpen = false;
+          pendingOpenBookId = null;
+        }
+        if (currentOpenBookId !== id) return;
+        revealReader(ready);
+      }, 6000, wv);
     }
   });
   wv.addEventListener('dom-ready', () => { readerThemeApplied.delete(wv); applyReaderThemeSync(wv); });
@@ -749,11 +775,13 @@ async function refreshShelf() {
   const r = await window.ShelfFetch.loadShelf(webview, window.wereadPC);
   // 仅在线拉取成功才算「已登录」；缓存只用于展示，不代表登录态（退出后缓存还在）
   shelfLiveOk = !!r.fresh;
+  if (r.fresh) { try { localStorage.removeItem(LOGGED_OUT_KEY); } catch (_) {} }
   const vm = r.fresh || r.cached;
   if (vm) {
     paintShelf(vm);
-    hideLoading();
-    if (!r.fresh && r.cached) setStatus('离线/未登录，展示本地缓存');
+    // 启动自动开书时正文还没就绪：不能被书架刷新提前撤掉 loading 露出网页
+    if (!pendingOpen) hideLoading();
+    if (!r.fresh && r.cached && mode !== 'reader') setStatus('离线/未登录，展示本地缓存');
     refreshConnStatus();
     if (shelfLiveOk && (authGuideVisible || awaitingLogin)) {
       awaitingLogin = false;
@@ -768,7 +796,7 @@ async function refreshShelf() {
     return;
   }
   // 无数据（多半未登录）：仅当还停在书架页时才让位给 webview 登录页
-  hideLoading();
+  if (!pendingOpen) hideLoading();
   if (mode === 'shelf' && libTab === 'shelf') hideShelf();
 }
 
@@ -1576,6 +1604,12 @@ async function renderSettings() {
       currentOpenBookId = null;
       domReady = false;
       shelfLiveOk = false;
+      pendingOpen = false;
+      pendingOpenBookId = null;
+      try {
+        localStorage.removeItem(LAST_READ_BOOK_KEY);
+        localStorage.setItem(LOGGED_OUT_KEY, '1');   // 重启时不自动开书（否则落到登录页）
+      } catch (_) {}
       closeSettings();
       setAuthGuide(true);
       refreshConnStatus();
@@ -1676,24 +1710,49 @@ rerenderBtn.addEventListener('click', () => {
   if (window.wereadPC) window.wereadPC.forceRerender();
   setTimeout(applyFont, 400); // 重排后补回缩放样式
 });
-// 单页模式：阅读器在窗口 <=1000px 时自动切单页（实测）。做成 toggle，退出时还原原宽度，
-// 避免按钮悄悄改掉用户手动调好的窗口尺寸
-let widthBeforeSinglePage = null;
+// 单栏/双栏边界（reader-layout.js）：阅读区 ≤1059px 单栏、≥1060px 双栏；
+// 窗口宽 = 侧栏宽 + 阅读区宽。按钮高亮反映当前实际布局，再点还原之前的双栏宽度
+function sideWidthPx() {
+  const RL = window.ReaderLayout;
+  try {
+    const v = parseFloat(getComputedStyle(document.body).getPropertyValue('--side-w'));
+    if (isFinite(v) && v > 0) return v;
+  } catch (_) {}
+  return document.body.classList.contains('side-collapsed') ? RL.SIDE_COLLAPSED_WIDTH : RL.SIDE_WIDTH;
+}
+function isReaderSingle() {
+  return window.ReaderLayout.isSingleColumn(Math.round(window.innerWidth) - sideWidthPx());
+}
+function syncSinglePageBtn() {
+  if (!singlePageBtn || !window.ReaderLayout) return;
+  const single = isReaderSingle();
+  singlePageBtn.classList.toggle('primary', single);
+  if (!single && statusEl && statusEl.textContent.indexOf('单栏模式') === 0) setStatus('');
+}
+// 启动时按当前侧栏宽度对齐单栏极限窗口（展开 200+1059=1259；折叠 60+1059=1119）
+function fitSingleColumnWindow() {
+  if (!window.wereadPC || !window.ReaderLayout) return;
+  const target = window.ReaderLayout.singleColumnWindowWidth(sideWidthPx());
+  if (Math.abs(Math.round(window.innerWidth) - target) > 1) window.wereadPC.setWindowWidth(target);
+}
 singlePageBtn.addEventListener('click', () => {
-  if (!window.wereadPC) return;
-  if (widthBeforeSinglePage == null) {
-    const cur = Math.round(window.innerWidth);
-    widthBeforeSinglePage = cur > 1000 ? cur : 1600;   // 本来就窄：退出时给个双页宽度
-    window.wereadPC.setWindowWidth(1000);
-    singlePageBtn.classList.add('primary');
-    setStatus('单页模式 · 再点「单页」恢复原宽度');
-  } else {
-    window.wereadPC.setWindowWidth(widthBeforeSinglePage);
+  if (!window.wereadPC || !window.ReaderLayout) return;
+  const RL = window.ReaderLayout;
+  const side = sideWidthPx();
+  if (isReaderSingle()) {
+    // 当前单栏 → 恢复之前的双栏宽度；没有记录（如默认启动即单栏）则给宽屏双栏宽度
+    const restore = widthBeforeSinglePage && (widthBeforeSinglePage - side) >= RL.DOUBLE_MIN
+      ? widthBeforeSinglePage : 1600;
     widthBeforeSinglePage = null;
-    singlePageBtn.classList.remove('primary');
+    window.wereadPC.setWindowWidth(restore);
     setStatus('');
+  } else {
+    widthBeforeSinglePage = Math.round(window.innerWidth);
+    window.wereadPC.setWindowWidth(RL.singleColumnWindowWidth(side));
+    setStatus('单栏模式 · 再点「单页」恢复原宽度');
   }
 });
+window.addEventListener('resize', syncSinglePageBtn);
 const VIEWPORT_JS = `(function(){ return { w: window.innerWidth, h: window.innerHeight }; })();`;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // 阅读页工具栏 idle 会自动隐藏（图标 rect 归 0），定位前先注入鼠标移动把它唤出来
@@ -1773,14 +1832,8 @@ webview.addEventListener('did-navigate-in-page', (e) => {
 webview.addEventListener('dom-ready', () => {
   domReady = true;
   applyFont(); // 整页跳转后缩放会丢失，重新应用
-  // 正在打开某本书：等 reader 正文 canvas 就绪后再撤 loading（全程不露网页版）
-  if (pendingOpen) {
-    pendingOpen = false;
-    waitReaderReady(revealReader);
-    return;
-  }
-  // 仅在书架模式下、且首次：拉取书架数据并展示覆盖层
-  if (mode === 'shelf' && !shelfBooted) {
+  // 首次：后台拉取书架校验登录态并刷新缓存（启动自动开书时也照跑，不打断阅读）
+  if (!shelfBooted) {
     shelfBooted = true;
     refreshShelf();
   }
@@ -1959,6 +2012,9 @@ function bindAuthGuide() {
   if (!window.wereadPC || !window.ShelfView) return;
   loadOpenBooks();
   paintReadSide();
+  fitSingleColumnWindow();   // 侧栏折叠态启动：窗口收到 60+1059=1119，保持右侧单栏
+  syncSinglePageBtn();
+  if (window.wereadPC.setSideWidth) window.wereadPC.setSideWidth(sideWidthPx());
   bindAuthGuide();
   refreshSideReadTime();   // 侧栏阅读时长：缓存秒显，过期才拉网络
   let cached = null;
@@ -1971,6 +2027,9 @@ function bindAuthGuide() {
     paintShelf(cached);
     showShelf();
     refreshConnStatus();
+    // 默认打开界面 = 左侧书桌 + 右侧单栏阅读：自动恢复上次读的书
+    const restore = lastReadDeskBook();
+    if (restore) openBook(restore.vm);
   } else {
     // 首次未登录：进连接向导（书架 Cookie 必须，统计 Key 可选）
     showLoading();
