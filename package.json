@@ -8,7 +8,8 @@
     "start": "electron .",
     "build": "bash build.sh",
     "build:all": "bash build.sh --all",
-    "test": "node --test test/*.test.js"
+    "test": "node --test test/*.test.js",
+    "preview": "node preview/server.js"
   },
   "devDependencies": {
     "electron": "^33.0.0"

@@ -33,6 +33,13 @@
     if (!isFinite(n)) return 30;
     return Math.min(240, Math.max(5, n));
   }
+  // 每日阅读目标（分钟）：0=关闭，其余夹到 5–480，非法回落 30
+  function normalizeDailyGoal(v) {
+    const n = parseInt(v, 10);
+    if (!isFinite(n)) return 30;
+    if (n <= 0) return 0;
+    return Math.min(480, Math.max(5, n));
+  }
   // 阅读器 guest 页自带主题键 wr_theme 只取 white/dark（站点 bundle 常量），
   // 写它等于点站点自己的夜间按钮，不注入 CSS
   function wrThemeFor(theme, systemDark) {
@@ -46,8 +53,8 @@
     { value: 'dark', label: '深色' }
   ];
 
-  // model = { mode, source, maskedKey, manualKey, manualCookie, theme, syncReaderTheme, rtInterval, update }
-  // handlers = { onClose, onSaveManual({key,cookie}), onClearManual, onLogout, onClearCache, onRefreshStats, onThemeChange(value), onSyncReaderThemeChange(checked), onRtIntervalChange(minutes), onCheckUpdate, onApplyUpdate, onOpenUpdatePage }
+  // model = { mode, source, maskedKey, manualKey, manualCookie, theme, syncReaderTheme, rtInterval, dailyGoal, update }
+  // handlers = { onClose, onSaveManual({key,cookie}), onClearManual, onLogout, onClearCache, onRefreshStats, onThemeChange(value), onSyncReaderThemeChange(checked), onRtIntervalChange(minutes), onDailyGoalChange(minutes), onCheckUpdate, onApplyUpdate, onOpenUpdatePage }
   function render(container, model, handlers) {
     const m = model || {};
     const h = handlers || {};
@@ -150,6 +157,17 @@
     rtRow.appendChild(rtIn);
     rtRow.appendChild(el('span', null, '分钟（5–240）'));
     sec3.appendChild(rtRow);
+    const goalRow = el('div');
+    goalRow.style.cssText = 'display:flex;align-items:center;gap:6px;margin-top:10px;font-size:12px;color:var(--text-mid);';
+    goalRow.appendChild(el('span', null, '每日阅读目标'));
+    const goalIn = el('input');
+    goalIn.type = 'number'; goalIn.min = '0'; goalIn.max = '480'; goalIn.step = '5';
+    goalIn.value = String(normalizeDailyGoal(m.dailyGoal));
+    goalIn.style.cssText = 'width:64px;margin:0;padding:4px 6px;border:1px solid var(--bar-border);border-radius:6px;font-size:12px;font-family:inherit;text-align:center;color:var(--text);background:var(--bg-card);';
+    goalIn.addEventListener('change', function () { h.onDailyGoalChange && h.onDailyGoalChange(goalIn.value); });
+    goalRow.appendChild(goalIn);
+    goalRow.appendChild(el('span', null, '分钟（0=关闭，5–480）'));
+    sec3.appendChild(goalRow);
     const note = el('div', 'stg-lbl', '统计与书籍详情会自动缓存，每次成功取数覆盖旧值。');
     note.style.marginTop = '8px';
     sec3.appendChild(note);
@@ -230,7 +248,7 @@
     r.actions.style.display = (st === 'newer' || st === 'manual') ? '' : 'none';
   }
 
-  const api = { el, pillClass, pillText, sourceText, normalizeTheme, normalizeRtInterval, wrThemeFor, render, paintUpdate };
+  const api = { el, pillClass, pillText, sourceText, normalizeTheme, normalizeRtInterval, normalizeDailyGoal, wrThemeFor, render, paintUpdate };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.SettingsView = api;
 })(typeof window !== 'undefined' ? window : globalThis);

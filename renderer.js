@@ -389,10 +389,54 @@ function updateSidebarHighlight() {
   for (const row of readSideListEl.querySelectorAll('.rs-item')) {
     row.classList.toggle('current', row.getAttribute('data-book-id') === currentOpenBookId);
   }
+  paintRsContinue();
 }
+
+// 继续阅读卡片：当前在读 > 上次读 > 置顶优先第一本；点击回到阅读（与书桌行同一守卫）
+const rsContinueEl = document.getElementById('rsContinue');
+const rcCoverEl = document.getElementById('rcCover');
+const rcLetterEl = document.getElementById('rcLetter');
+const rcTitleEl = document.getElementById('rcTitle');
+let continueBook = null;
+function pickContinueBook() {
+  if (!openBooks.length) return null;
+  const byId = (id) => id && openBooks.find(x => x.bookId === String(id) && x.vm);
+  let hit = byId(currentOpenBookId);
+  if (!hit) { try { hit = byId(localStorage.getItem(LAST_READ_BOOK_KEY)); } catch (_) {} }
+  if (!hit) {
+    const ordered = openBooks.slice().sort((a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0));
+    hit = ordered.find(x => x.vm) || null;
+  }
+  return hit || null;
+}
+function rcFallbackLetter() {
+  rcCoverEl.hidden = true; rcLetterEl.hidden = false;
+  rcLetterEl.textContent = ((continueBook && continueBook.title) || '书').trim().charAt(0) || '书';
+}
+function paintRsContinue() {
+  if (!rsContinueEl) return;
+  continueBook = pickContinueBook();
+  if (!continueBook) { rsContinueEl.hidden = true; return; }
+  rsContinueEl.hidden = false;
+  rcTitleEl.textContent = continueBook.title || '未命名';
+  rsContinueEl.title = '继续阅读：' + (continueBook.title || '') + (continueBook.author ? ' · ' + continueBook.author : '');
+  if (continueBook.cover) {
+    rcCoverEl.src = continueBook.cover; rcCoverEl.hidden = false; rcLetterEl.hidden = true;
+  } else {
+    rcFallbackLetter();
+  }
+}
+if (rcCoverEl) rcCoverEl.addEventListener('error', rcFallbackLetter);
+if (rsContinueEl) rsContinueEl.addEventListener('click', () => {
+  if (!continueBook || !continueBook.vm) return;
+  const id = String(continueBook.bookId);
+  if (id === currentOpenBookId && mode === 'reader') return;
+  openBook(continueBook.vm);
+});
 
 function paintReadSide() {
   if (!readSideListEl) return;
+  paintRsContinue();
   readSideListEl.textContent = '';
   if (!openBooks.length) {
     const em = document.createElement('div');
@@ -833,9 +877,38 @@ function currentYearBooksVM() {
   if (cached) return Object.assign({ loading: false, error: '' }, cached);
   return { year: y, loading: true, books: [] };
 }
+// 阅读日历逐日历史：网关单次只回本月/本周逐日，跨次累积到本地，日历随使用逐渐填满
+const DAILY_HISTORY_KEY = 'wereadpc.dailyHistory';
+function readDailyHistory() {
+  try { const m = JSON.parse(localStorage.getItem(DAILY_HISTORY_KEY) || '{}'); return (m && typeof m === 'object') ? m : {}; } catch (_) { return {}; }
+}
+function accumulateDailyHistory(bundle) {
+  if (!bundle || !bundle.ok) return;
+  const hist = readDailyHistory();
+  let changed = false;
+  for (const src of [bundle.daily, bundle.weekDaily]) {
+    for (const k of Object.keys(src || {})) {
+      const v = Number(src[k]) || 0;
+      if (v > 0 && hist[k] !== v) { hist[k] = v; changed = true; }
+    }
+  }
+  if (changed) { try { localStorage.setItem(DAILY_HISTORY_KEY, JSON.stringify(hist)); } catch (_) {} }
+}
+// 历史为主（最新累积），当前 vm 的月/周格只补历史尚未覆盖的日（首次缓存渲染时）
+function currentDailyHistory() {
+  const daily = readDailyHistory();
+  const byDim = (statsVm && statsVm.cellsByDim) || {};
+  for (const c of (byDim.month || [])) if (c.seconds > 0 && !(c.key in daily)) daily[c.key] = c.seconds;
+  for (const c of (byDim.week || [])) if (c.seconds > 0 && !(c.key in daily)) daily[c.key] = c.seconds;
+  return daily;
+}
 function renderStatsView() {
   if (!statsVm) return;
-  const vm = Object.assign({}, statsVm, { yearBookYears: statsYearList(), yearBooks: currentYearBooksVM() });
+  const vm = Object.assign({}, statsVm, {
+    yearBookYears: statsYearList(),
+    yearBooks: currentYearBooksVM(),
+    yearCalendar: window.StatsData.buildYearCalendar(currentDailyHistory(), window.StatsData.localDay(new Date()))
+  });
   window.StatsView.render(statsEl, vm, statsHandlers());
 }
 async function ensureYearBooks(year, force) {
@@ -915,6 +988,7 @@ async function loadStats() {
   try { bundle = await window.wereadPC.fetchStats(); } catch (_) { bundle = null; }
   const year = new Date().getFullYear();
   statsVm = window.StatsData.buildStatsViewModel(bundle || { ok: false }, currentVM, year, statsCurDim);
+  accumulateDailyHistory(bundle);
   renderStatsView();
   paintSideReadTime(statsVm);
   if (bundle && bundle.ok) { try { await window.wereadPC.writeStatsCache(statsVm); } catch (_) {} }
@@ -930,6 +1004,10 @@ let sideRtTimer = null;
 function rtIntervalMinutes() {
   try { return window.SettingsView.normalizeRtInterval(localStorage.getItem(RT_INTERVAL_KEY)); } catch (_) { return 30; }
 }
+const DAILY_GOAL_KEY = 'wereadpc.dailyGoal';
+function dailyGoalMinutes() {
+  try { return window.SettingsView.normalizeDailyGoal(localStorage.getItem(DAILY_GOAL_KEY)); } catch (_) { return 30; }
+}
 function startSideRtTimer() {
   if (sideRtTimer) clearInterval(sideRtTimer);
   sideRtTimer = setInterval(refreshSideReadTime, rtIntervalMinutes() * 60 * 1000);
@@ -939,9 +1017,31 @@ function paintSideReadTime(vm) {
   const rt = window.StatsData.buildSideReadTime(vm);
   if (!rt) { sideRtEl.hidden = true; return; }
   sideRtEl.hidden = false;
-  document.getElementById('rtToday').textContent = rt.todayText;
-  document.getElementById('rtWeek').textContent = rt.weekText;
-  document.getElementById('rtMonth').textContent = rt.monthText;
+  const uz = window.StatsView.unitize;
+  document.getElementById('rtToday').innerHTML = uz(rt.todayText);
+  document.getElementById('rtWeek').innerHTML = uz(rt.weekText);
+  document.getElementById('rtMonth').innerHTML = uz(rt.monthText);
+  const streakEl = document.getElementById('rtStreak');
+  if (streakEl) {
+    const cur = (vm && vm.streak && vm.streak.current) || 0;
+    streakEl.hidden = cur <= 0;
+    const nEl = document.getElementById('rtStreakN');
+    if (nEl) nEl.textContent = String(cur);
+  }
+  const goalEl = document.getElementById('rtGoal');
+  if (goalEl) {
+    const gp = window.StatsData.buildGoalProgress(rt.todaySeconds, dailyGoalMinutes());
+    if (!gp) {
+      goalEl.hidden = true;
+    } else {
+      goalEl.hidden = false;
+      goalEl.classList.toggle('done', gp.done);
+      document.getElementById('rtGoalFill').style.width = gp.percent + '%';
+      document.getElementById('rtGoalTxt').textContent = gp.done
+        ? '今日目标已达成 · ' + gp.todayMinutes + '/' + gp.goalMinutes + ' 分钟'
+        : '今日 ' + gp.todayMinutes + '/' + gp.goalMinutes + ' 分钟 · 还差 ' + gp.remaining + ' 分钟';
+    }
+  }
   sideRtEl.title = rt.fetchedAt
     ? '阅读时长 · 更新于 ' + new Date(rt.fetchedAt).toLocaleString()
     : '阅读时长';
@@ -959,6 +1059,7 @@ async function refreshSideReadTime(force) {
     const bundle = await window.wereadPC.fetchStats();
     if (bundle && bundle.ok) {
       const vm = window.StatsData.buildStatsViewModel(bundle, currentVM, new Date().getFullYear(), statsCurDim);
+      accumulateDailyHistory(bundle);
       paintSideReadTime(vm);
       try { await window.wereadPC.writeStatsCache(vm); } catch (_) {}
     }
@@ -1576,6 +1677,7 @@ async function renderSettings() {
     theme: currentTheme(),
     syncReaderTheme: syncReaderThemeOn(),
     rtInterval: rtIntervalMinutes(),
+    dailyGoal: dailyGoalMinutes(),
     update: Object.assign({ current: ver }, updateModel)
   };
   window.SettingsView.render(settingsEl, model, {
@@ -1650,6 +1752,12 @@ async function renderSettings() {
       const mins = window.SettingsView.normalizeRtInterval(v);
       try { localStorage.setItem(RT_INTERVAL_KEY, String(mins)); } catch (_) {}
       startSideRtTimer();
+      await renderSettings();
+    },
+    onDailyGoalChange: async (v) => {
+      const mins = window.SettingsView.normalizeDailyGoal(v);
+      try { localStorage.setItem(DAILY_GOAL_KEY, String(mins)); } catch (_) {}
+      refreshSideReadTime();   // 用缓存重绘侧栏进度条，不强制拉网络
       await renderSettings();
     },
     onCheckUpdate: () => { checkUpdate(); },

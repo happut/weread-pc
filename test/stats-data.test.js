@@ -291,3 +291,90 @@ test('buildStatsViewModel: shareByDim 随维度切换，缺失周期为 null', (
   const y = S.withDim(s, 'year');
   assert.strictEqual(y.share, null);
 });
+
+// ---- 阅读日历（近一年按天，GitHub 风格）----
+const parseKey = (k) => { const p = String(k).split('-').map(Number); return new Date(p[0], p[1] - 1, p[2]); };
+
+test('buildYearCalendar: 53×7=371 格，列优先（每列周一~周日）', () => {
+  const cal = S.buildYearCalendar({}, '2026-09-18');
+  assert.strictEqual(cal.weeks, 53);
+  assert.strictEqual(cal.cells.length, 371);
+  assert.strictEqual(cal.cells[0].key, cal.startKey);
+  assert.strictEqual((parseKey(cal.startKey).getDay() + 6) % 7, 0);   // 首格周一
+  for (let w = 0; w < 53; w++) {
+    assert.strictEqual((parseKey(cal.cells[w * 7].key).getDay() + 6) % 7, 0);   // 列首周一
+    assert.strictEqual(parseKey(cal.cells[w * 7 + 6].key).getDay(), 0);          // 列尾周日
+  }
+  assert.strictEqual(cal.endKey, '2026-09-18');
+});
+
+test('buildYearCalendar: today 高亮唯一，未来格淡化且不计入', () => {
+  const cal = S.buildYearCalendar({ '2026-09-18': 3600 }, '2026-09-18');
+  assert.strictEqual(cal.cells.filter(c => c.isCurrent).length, 1);
+  assert.strictEqual(cal.cells.find(c => c.isCurrent).key, '2026-09-18');
+  const dow = (parseKey('2026-09-18').getDay() + 6) % 7;
+  const future = cal.cells.filter(c => c.future);
+  assert.strictEqual(future.length, 6 - dow);                 // 仅本周今日之后的天
+  assert.ok(future.every(c => c.seconds === 0 && c.level === 0));
+  assert.ok(future.every(c => parseKey(c.key) > parseKey('2026-09-18')));
+});
+
+test('buildYearCalendar: 已知日填值分档，readDays/totalText 只计非未来正秒', () => {
+  const cal = S.buildYearCalendar({ '2026-09-18': 3600, '2026-09-17': 600, '2026-09-16': 0 }, '2026-09-18');
+  const c18 = cal.cells.find(c => c.key === '2026-09-18');
+  assert.strictEqual(c18.level, 4);
+  assert.strictEqual(c18.text, '1h');
+  assert.strictEqual(cal.cells.find(c => c.key === '2026-09-17').level, 1);
+  assert.strictEqual(cal.readDays, 2);
+  assert.strictEqual(cal.totalSeconds, 4200);
+  assert.strictEqual(cal.totalText, '1h10m');
+});
+
+test('buildYearCalendar: 月份标注≥12，week 索引递增，首标在第 0 周', () => {
+  const cal = S.buildYearCalendar({}, '2026-09-18');
+  assert.ok(cal.months.length >= 12);
+  assert.strictEqual(cal.months[0].week, 0);
+  for (let i = 1; i < cal.months.length; i++) assert.ok(cal.months[i].week > cal.months[i - 1].week);
+  assert.ok(cal.months.every(m => /月$/.test(m.label)));
+});
+
+test('buildYearCalendar: 缺省 todayStr=今日，空历史 readDays=0', () => {
+  const cal = S.buildYearCalendar({});
+  assert.strictEqual(cal.endKey, S.localDay(new Date()));
+  assert.strictEqual(cal.readDays, 0);
+  assert.strictEqual(cal.totalText, '0m');
+  assert.strictEqual(cal.cells.filter(c => c.isCurrent).length, 1);
+});
+
+// ---- 每日目标进度 ----
+test('buildSideReadTime: 带出 todaySeconds 供目标进度，无今日计 0', () => {
+  const vm = {
+    connected: true, metricByDim: {},
+    cellsByDim: { week: S.buildWeekDays({ '2026-01-03': 1800 }, '2026-01-03'), month: [] }
+  };
+  assert.strictEqual(S.buildSideReadTime(vm, '2026-01-03').todaySeconds, 1800);
+  const none = { connected: true, metricByDim: {}, cellsByDim: { week: [], month: [] } };
+  assert.strictEqual(S.buildSideReadTime(none, '2026-01-03').todaySeconds, 0);
+});
+
+test('buildGoalProgress: 目标<=0 关闭返回 null', () => {
+  assert.strictEqual(S.buildGoalProgress(1800, 0), null);
+  assert.strictEqual(S.buildGoalProgress(1800, -5), null);
+  assert.strictEqual(S.buildGoalProgress(1800, null), null);
+});
+
+test('buildGoalProgress: 分钟/percent 封顶/done/remaining', () => {
+  const half = S.buildGoalProgress(1800, 60);   // 30/60
+  assert.strictEqual(half.todayMinutes, 30);
+  assert.strictEqual(half.percent, 50);
+  assert.strictEqual(half.done, false);
+  assert.strictEqual(half.remaining, 30);
+  const over = S.buildGoalProgress(3600 * 2, 60);   // 120/60
+  assert.strictEqual(over.percent, 100);
+  assert.strictEqual(over.done, true);
+  assert.strictEqual(over.remaining, 0);
+  const zero = S.buildGoalProgress(0, 30);
+  assert.strictEqual(zero.percent, 0);
+  assert.strictEqual(zero.done, false);
+  assert.strictEqual(zero.remaining, 30);
+});

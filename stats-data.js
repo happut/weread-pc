@@ -98,6 +98,45 @@
     return cells;
   }
 
+  // ①d 阅读日历（GitHub 风格，近一年按天）：53 周 × 7 行，列优先（每周一~周日）
+  // 网关单次只回本月逐日，故 daily 由 renderer 跨次累积（本地历史 ∪ 本次 daily/weekDaily）
+  // 缺失日=0（未记录），未来日淡化；today 高亮。月份标注取每周周一所在月，月变化时落一标
+  function buildYearCalendar(daily, todayStr) {
+    const map = daily || {};
+    const today = todayStr || localDay(new Date());
+    const tp = String(today).split('-').map(Number);
+    const anchor = new Date(tp[0], tp[1] - 1, tp[2]);
+    const weeks = 53;
+    const dow = (anchor.getDay() + 6) % 7;                 // 周一=0
+    const startMon = new Date(anchor);
+    startMon.setDate(anchor.getDate() - dow - (weeks - 1) * 7);
+    const cells = [];
+    const months = [];
+    let prevM = -1, readDays = 0, totalSeconds = 0;
+    const cur = new Date(startMon);
+    for (let w = 0; w < weeks; w++) {
+      const m = cur.getMonth();
+      if (m !== prevM) { months.push({ week: w, label: (m + 1) + '月' }); prevM = m; }
+      for (let r = 0; r < 7; r++) {
+        const key = localDay(cur);
+        const future = cur > anchor;
+        const seconds = future ? 0 : (Number(map[key]) || 0);
+        if (!future && seconds > 0) { readDays += 1; totalSeconds += seconds; }
+        cells.push({
+          key: key, label: String(cur.getDate()), seconds: seconds,
+          hours: secToHours1(seconds), text: fmtDur(seconds),
+          level: future ? 0 : levelOf(seconds), isCurrent: key === today, future: future
+        });
+        cur.setDate(cur.getDate() + 1);
+      }
+    }
+    return {
+      weeks: weeks, cells: cells, months: months,
+      readDays: readDays, totalSeconds: totalSeconds, totalText: fmtDur(totalSeconds),
+      startKey: localDay(startMon), endKey: today
+    };
+  }
+
   // ② 指标卡四槽：随维度取该周期 totals
   const DIM_LABEL = { week: '本周', month: '本月', year: '今年' };
   const DIM_COMPARE = { week: '环比上周', month: '环比上月', year: '环比去年' };
@@ -266,9 +305,24 @@
     const m = vm.metricByDim || {};
     return {
       todayText: cell ? cell.text : '0m',
+      todaySeconds: cell ? (Number(cell.seconds) || 0) : 0,
       weekText: (m.week && m.week.totalText) || '0m',
       monthText: (m.month && m.month.totalText) || '0m',
       fetchedAt: vm.fetchedAt || null
+    };
+  }
+
+  // ⑦b 每日目标进度：goal<=0 视为关闭返回 null；percent 封顶 100，done=今日分钟≥目标
+  function buildGoalProgress(todaySeconds, goalMinutes) {
+    const goal = Number(goalMinutes) || 0;
+    if (goal <= 0) return null;
+    const todayMinutes = Math.round((Number(todaySeconds) || 0) / 60);
+    return {
+      goalMinutes: goal,
+      todayMinutes: todayMinutes,
+      percent: Math.min(100, Math.round(todayMinutes / goal * 100)),
+      done: todayMinutes >= goal,
+      remaining: Math.max(0, goal - todayMinutes)
     };
   }
 
@@ -284,8 +338,8 @@
 
   const api = {
     levelOf, levelOfMonth, secToHours, secToHours1, fmtDur, fmtWords, localDay, dayBefore,
-    buildMonthHeat, buildDayHeat, buildWeekDays, buildMetric, buildShare, buildYearBooksVM,
-    buildPreference, buildTopBooks, buildStreak, dedupeMedals, buildStatsViewModel, withDim, buildSideReadTime
+    buildMonthHeat, buildDayHeat, buildWeekDays, buildYearCalendar, buildMetric, buildShare, buildYearBooksVM,
+    buildPreference, buildTopBooks, buildStreak, dedupeMedals, buildStatsViewModel, withDim, buildSideReadTime, buildGoalProgress
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.StatsData = api;
